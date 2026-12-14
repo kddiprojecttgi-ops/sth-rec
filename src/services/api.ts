@@ -66,17 +66,35 @@ async function request<T>(path: string, options: RequestInit = {}, skipAuthHandl
   });
 
   const text = await response.text();
-  const data = text ? JSON.parse(text) : {};
+  let data: Record<string, unknown> = {};
+  if (text) {
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      throw new ApiError(
+        response.ok
+          ? 'Invalid server response format.'
+          : `Server error (${response.status}). API route may be unavailable.`,
+        response.status || 502,
+        'INVALID_JSON_RESPONSE'
+      );
+    }
+  }
 
   if (!response.ok) {
     if (response.status === 401 && !skipAuthHandler && onUnauthorizedCallback) {
       memoryToken = null;
       onUnauthorizedCallback();
     }
-    throw new ApiError(data.error || 'Request failed.', response.status, data.code || 'API_ERROR', {
-      retryAfterSeconds: data.retryAfterSeconds,
-      remainingAttempts: data.remainingAttempts,
-    });
+    throw new ApiError(
+      typeof data.error === 'string' ? data.error : 'Request failed.',
+      response.status,
+      typeof data.code === 'string' ? data.code : 'API_ERROR',
+      {
+        retryAfterSeconds: typeof data.retryAfterSeconds === 'number' ? data.retryAfterSeconds : undefined,
+        remainingAttempts: typeof data.remainingAttempts === 'number' ? data.remainingAttempts : undefined,
+      }
+    );
   }
 
   return data as T;

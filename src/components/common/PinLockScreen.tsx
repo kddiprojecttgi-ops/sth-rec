@@ -141,7 +141,7 @@ export function PinLockScreen({
               }}
               placeholder={strings.auth.pinPlaceholder}
               autoFocus
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal focus:border-slate-900 focus:bg-white focus:outline-none"
             />
           </div>
 
@@ -161,7 +161,7 @@ export function PinLockScreen({
                   setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 8));
                 }}
                 placeholder={strings.auth.pinPlaceholder}
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal focus:border-slate-900 focus:bg-white focus:outline-none"
               />
             </div>
           )}

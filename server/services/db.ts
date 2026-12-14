@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import Database from 'better-sqlite3';
+import { createRequire } from 'node:module';
+import type DatabaseType from 'better-sqlite3';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AdvanceRepaymentRecord,
@@ -69,7 +70,8 @@ export class DomainError extends Error {
 
 class LedgerDatabaseService {
   private supabase: SupabaseClient | null = null;
-  private sqlite: Database.Database | null = null;
+  private sqlite: DatabaseType.Database | null = null;
+  private initError: string | null = null;
   readonly dbMode: 'supabase' | 'local';
 
   constructor() {
@@ -81,13 +83,25 @@ class LedgerDatabaseService {
         auth: { persistSession: false, autoRefreshToken: false },
       });
       this.dbMode = 'supabase';
+    } else if (process.env.VERCEL) {
+      this.dbMode = 'local';
+      this.initError =
+        'SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY environment variables are required on Vercel.';
     } else {
       this.dbMode = 'local';
       this.initSqlite();
     }
   }
 
+  private ensureReady(): void {
+    if (this.initError) {
+      throw new DomainError(this.initError, 503, 'SUPABASE_NOT_CONFIGURED');
+    }
+  }
+
   private initSqlite(): void {
+    const require = createRequire(import.meta.url);
+    const Database = require('better-sqlite3') as typeof DatabaseType;
     const dataDir = path.resolve(process.cwd(), 'data');
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
@@ -233,6 +247,7 @@ class LedgerDatabaseService {
   }
 
   async getAppSecurity(): Promise<AppSecurityRow> {
+    this.ensureReady();
     if (this.supabase) {
       const { data, error } = await this.supabase
         .from('app_settings')
@@ -279,6 +294,7 @@ class LedgerDatabaseService {
   }
 
   async setInitialPinIfUnset(pinHash: string, pinSalt: string): Promise<number> {
+    this.ensureReady();
     if (this.supabase) {
       const current = await this.getAppSecurity();
       if (current.pin_hash) {
