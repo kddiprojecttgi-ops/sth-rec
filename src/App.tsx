@@ -1,0 +1,442 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  BarChart3,
+  Globe,
+  HandCoins,
+  History,
+  LayoutDashboard,
+  Lock,
+  Menu,
+  Settings,
+  X,
+} from 'lucide-react';
+import { api, setAuthToken, setUnauthorizedHandler } from './services/api.ts';
+import { getStrings } from './strings/index.ts';
+import type { LanguageCode, PageRoute, UserPreferences } from './types/index.ts';
+import { PinLockScreen } from './components/common/PinLockScreen.tsx';
+import { ToastContainer, type ToastMessage } from './components/common/Toast.tsx';
+import { DashboardView } from './components/dashboard/DashboardView.tsx';
+import { IncomeView } from './components/income/IncomeView.tsx';
+import { ExpensesView } from './components/expenses/ExpensesView.tsx';
+import { RepaymentsView } from './components/repayments/RepaymentsView.tsx';
+import { ReportsView } from './components/reports/ReportsView.tsx';
+import { AuditView } from './components/audit/AuditView.tsx';
+import { SettingsView } from './components/settings/SettingsView.tsx';
+
+const DEFAULT_PREFS: UserPreferences = {
+  language: 'my',
+  decimalMode: 'auto',
+  showCurrencySymbol: true,
+  timezone: 'Asia/Yangon',
+  timeFormat: '24h',
+  defaultPageSize: 20,
+  autoLockMinutes: 15,
+};
+
+export default function App() {
+  const [booting, setBooting] = useState(true);
+  const [pinConfigured, setPinConfigured] = useState(true);
+  const [envPinActive, setEnvPinActive] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
+  const [dbMode, setDbMode] = useState<'supabase' | 'local'>('local');
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+
+  const [prefs, setPrefs] = useState<UserPreferences>(DEFAULT_PREFS);
+  const [route, setRoute] = useState<PageRoute>('dashboard');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const toastCounter = useRef(0);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  const strings = getStrings(prefs.language);
+
+  const addToast = useCallback((type: 'success' | 'error', message: string) => {
+    toastCounter.current += 1;
+    const id = toastCounter.current;
+    setToasts((prev) => [...prev, { id, type, message }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const handleSuccess = useCallback((msg: string) => addToast('success', msg), [addToast]);
+  const handleError = useCallback((msg: string) => addToast('error', msg), [addToast]);
+
+  const handleSessionExpired = useCallback(() => {
+    setAuthToken(null);
+    setAuthenticated(false);
+    setExpiresAt(null);
+    setSessionExpiredNotice(true);
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(handleSessionExpired);
+  }, [handleSessionExpired]);
+
+  const checkAuthStatus = useCallback(async () => {
+    try {
+      const status = await api.getAuthStatus();
+      setPinConfigured(status.pinConfigured);
+      setEnvPinActive(status.envPinActive);
+      setDbMode(status.dbMode);
+      if (status.language) {
+        setPrefs((p) => ({ ...p, language: status.language! }));
+      }
+      if (status.authenticated) {
+        setAuthenticated(true);
+        setExpiresAt(status.expiresAt ?? null);
+      }
+    } catch (err) {
+      handleError(err instanceof Error ? err.message : strings.common.networkError);
+    } finally {
+      setBooting(false);
+    }
+  }, [handleError, strings.common.networkError]);
+
+  useEffect(() => {
+    void checkAuthStatus();
+  }, [checkAuthStatus]);
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const res = await api.getSettings();
+      setPrefs(res.preferences);
+      setDbMode(res.dbMode);
+      setEnvPinActive(res.envPinActive);
+    } catch {
+      // handled by unauthorized handler if 401
+    }
+  }, []);
+
+  const handleAuthenticated = useCallback(
+    async (token: string, tokenExp: number) => {
+      setAuthToken(token);
+      setAuthenticated(true);
+      setPinConfigured(true);
+      setSessionExpiredNotice(false);
+      setExpiresAt(tokenExp);
+      lastActivityRef.current = Date.now();
+      await loadSettings();
+    },
+    [loadSettings]
+  );
+
+  const handleLockApp = useCallback(async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore if already expired
+    } finally {
+      setAuthToken(null);
+      setAuthenticated(false);
+      setExpiresAt(null);
+      setSessionExpiredNotice(false);
+      setMobileNavOpen(false);
+    }
+  }, []);
+
+  // Track user activity for auto-lock & server token expiration
+  useEffect(() => {
+    if (!authenticated) return;
+
+    const bumpActivity = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const events = ['mousedown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, bumpActivity, { passive: true }));
+
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      const idleMs = prefs.autoLockMinutes * 60 * 1000;
+      if (now - lastActivityRef.current >= idleMs) {
+        void handleLockApp();
+        setSessionExpiredNotice(true);
+        return;
+      }
+      if (expiresAt && now >= expiresAt) {
+        handleSessionExpired();
+      }
+    }, 15000);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, bumpActivity));
+      window.clearInterval(interval);
+    };
+  }, [authenticated, prefs.autoLockMinutes, expiresAt, handleLockApp, handleSessionExpired]);
+
+  const handleToggleLanguage = async (lang: LanguageCode) => {
+    setPrefs((prev) => ({ ...prev, language: lang }));
+    if (authenticated) {
+      try {
+        const res = await api.updateSettings({ language: lang });
+        setPrefs(res.preferences);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  if (booting) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-900 text-sm font-medium text-slate-200">
+        {strings.common.loading}
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <>
+        <PinLockScreen
+          pinConfigured={pinConfigured}
+          envPinActive={envPinActive}
+          language={prefs.language}
+          sessionExpiredNotice={sessionExpiredNotice}
+          onLanguageChange={(lang) => setPrefs((p) => ({ ...p, language: lang }))}
+          onAuthenticated={(tok, exp) => void handleAuthenticated(tok, exp)}
+        />
+        <ToastContainer
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+      </>
+    );
+  }
+
+  const navItems: Array<{ id: PageRoute; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'dashboard', label: strings.nav.dashboard, icon: LayoutDashboard },
+    { id: 'income', label: strings.nav.income, icon: ArrowDownLeft },
+    { id: 'expenses', label: strings.nav.expenses, icon: ArrowUpRight },
+    { id: 'repayments', label: strings.nav.repayments, icon: HandCoins },
+    { id: 'reports', label: strings.nav.reports, icon: BarChart3 },
+    { id: 'audit', label: strings.nav.audit, icon: History },
+    { id: 'settings', label: strings.nav.settings, icon: Settings },
+  ];
+
+  const activeNav = navItems.find((n) => n.id === route) ?? navItems[0];
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Desktop Left Navy Sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col bg-slate-900 text-slate-100 lg:flex no-print">
+        <div className="border-b border-slate-800 px-5 py-5">
+          <h1 className="text-base font-bold tracking-tight text-white">{strings.appName}</h1>
+          <p className="mt-1 text-[11px] leading-snug text-slate-400">{strings.appSubtitle}</p>
+        </div>
+
+        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = route === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setRoute(item.id)}
+                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-white/10 text-white'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="space-y-2 border-t border-slate-800 p-3">
+          <button
+            type="button"
+            onClick={() => void handleToggleLanguage(prefs.language === 'my' ? 'en' : 'my')}
+            className="flex w-full items-center justify-between rounded-lg border border-slate-700/80 bg-slate-800/60 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Globe className="h-3.5 w-3.5" />
+              <span>{strings.auth.languageToggle}</span>
+            </span>
+            <span className="font-semibold text-white">
+              {prefs.language === 'my' ? 'မြန်မာ' : 'EN'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleLockApp()}
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-rose-300 transition-colors hover:bg-rose-950/50 hover:text-rose-200"
+          >
+            <Lock className="h-3.5 w-3.5" />
+            <span>{strings.nav.lockApp}</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Top Header */}
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 lg:hidden no-print">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50"
+            aria-label="Open navigation"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+          <span className="truncate text-sm font-bold text-slate-900">{activeNav.label}</span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleToggleLanguage(prefs.language === 'my' ? 'en' : 'my')}
+            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          >
+            {prefs.language === 'my' ? 'EN' : 'မြန်မာ'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleLockApp()}
+            className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50"
+            aria-label={strings.nav.lockApp}
+          >
+            <Lock className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile Slide-Out Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden no-print">
+          <div
+            className="fixed inset-0 bg-slate-900/50"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative z-10 flex w-72 max-w-[82vw] flex-col bg-slate-900 text-slate-100">
+            <div className="flex items-center justify-between border-b border-slate-800 px-4 py-4">
+              <span className="text-sm font-bold text-white">{strings.appName}</span>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = route === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setRoute(item.id);
+                      setMobileNavOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-3 text-left text-sm font-medium ${
+                      active
+                        ? 'bg-white/10 text-white'
+                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="lg:pl-64">
+        {/* Desktop Breadcrumb Bar */}
+        <header className="hidden items-center justify-between gap-8 border-b border-slate-200 bg-white px-8 py-4 lg:flex no-print">
+          <div className="flex items-center gap-2 text-sm text-slate-600 whitespace-nowrap shrink-0">
+            <span className="font-medium text-slate-400">{strings.appName}</span>
+            <span aria-hidden="true">/</span>
+            <span className="font-semibold text-slate-900">{activeNav.label}</span>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setRoute('expenses')}
+              className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              {strings.expenses.formTitle}
+            </button>
+          </div>
+        </header>
+
+        <main className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8">
+          {route === 'dashboard' && (
+            <DashboardView strings={strings} prefs={prefs} onError={handleError} />
+          )}
+          {route === 'income' && (
+            <IncomeView
+              strings={strings}
+              prefs={prefs}
+              onSuccess={handleSuccess}
+              onError={handleError}
+            />
+          )}
+          {route === 'expenses' && (
+            <ExpensesView
+              strings={strings}
+              prefs={prefs}
+              onSuccess={handleSuccess}
+              onError={handleError}
+            />
+          )}
+          {route === 'repayments' && (
+            <RepaymentsView
+              strings={strings}
+              prefs={prefs}
+              onSuccess={handleSuccess}
+              onError={handleError}
+            />
+          )}
+          {route === 'reports' && (
+            <ReportsView
+              strings={strings}
+              prefs={prefs}
+              onSuccess={handleSuccess}
+              onError={handleError}
+            />
+          )}
+          {route === 'audit' && (
+            <AuditView strings={strings} prefs={prefs} onError={handleError} />
+          )}
+          {route === 'settings' && (
+            <SettingsView
+              strings={strings}
+              prefs={prefs}
+              dbMode={dbMode}
+              envPinActive={envPinActive}
+              onPreferencesUpdated={(updated) => setPrefs(updated)}
+              onTokenUpdated={(tok, exp) => {
+                setAuthToken(tok);
+                setExpiresAt(exp);
+              }}
+              onSuccess={handleSuccess}
+              onError={handleError}
+            />
+          )}
+        </main>
+      </div>
+
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+    </div>
+  );
+}

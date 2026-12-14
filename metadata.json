@@ -1,0 +1,6 @@
+{
+  "name": "Daily Expense Management System",
+  "description": "Production-ready bilingual (Burmese & English) Daily Expense Management System with dual MMK/THB ledgers, advance repayment tracking, financial reports, audit logs, and PIN security.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
