@@ -231,11 +231,14 @@ export function IncomeView({ strings, prefs, onSuccess, onError }: IncomeViewPro
               {strings.income.amountMmkLabel}
             </label>
             <input
-              type="number"
-              min="0"
-              step="0.01"
+              type="text"
+              inputMode="decimal"
+              pattern="[0-9]*\.?[0-9]{0,2}"
               value={amountMmk}
-              onChange={(e) => setAmountMmk(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value.replace(/[^0-9.]/g, '');
+                if (/^\d*(\.\d{0,2})?$/.test(v)) setAmountMmk(v);
+              }}
               placeholder="0"
               className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tabular-nums text-slate-900 focus:border-slate-900 focus:outline-none"
             />
@@ -246,11 +249,14 @@ export function IncomeView({ strings, prefs, onSuccess, onError }: IncomeViewPro
               {strings.income.amountThbLabel}
             </label>
             <input
-              type="number"
-              min="0"
-              step="0.01"
+              type="text"
+              inputMode="decimal"
+              pattern="[0-9]*\.?[0-9]{0,2}"
               value={amountThb}
-              onChange={(e) => setAmountThb(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value.replace(/[^0-9.]/g, '');
+                if (/^\d*(\.\d{0,2})?$/.test(v)) setAmountThb(v);
+              }}
               placeholder="0.00"
               className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tabular-nums text-slate-900 focus:border-slate-900 focus:outline-none"
             />
@@ -501,11 +507,14 @@ export function IncomeView({ strings, prefs, onSuccess, onError }: IncomeViewPro
               {strings.income.amountMmkLabel}
             </label>
             <input
-              type="number"
-              min="0"
-              step="0.01"
+              type="text"
+              inputMode="decimal"
+              pattern="[0-9]*\.?[0-9]{0,2}"
               value={editMmk}
-              onChange={(e) => setEditMmk(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value.replace(/[^0-9.]/g, '');
+                if (/^\d*(\.\d{0,2})?$/.test(v)) setEditMmk(v);
+              }}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
@@ -514,11 +523,14 @@ export function IncomeView({ strings, prefs, onSuccess, onError }: IncomeViewPro
               {strings.income.amountThbLabel}
             </label>
             <input
-              type="number"
-              min="0"
-              step="0.01"
+              type="text"
+              inputMode="decimal"
+              pattern="[0-9]*\.?[0-9]{0,2}"
               value={editThb}
-              onChange={(e) => setEditThb(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value.replace(/[^0-9.]/g, '');
+                if (/^\d*(\.\d{0,2})?$/.test(v)) setEditThb(v);
+              }}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
