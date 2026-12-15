@@ -291,6 +291,14 @@ export const en = {
     safeguard2: 'Brute-force rate limiting & automatic inactivity lock screen',
     safeguard3: 'Independent MMK & THB numeric ledgers with database-level audit triggers',
   },
+  pwa: {
+    installApp: 'Install App',
+    installIOS: 'Add to Home',
+    iosModalTitle: 'Add to iPhone / iPad Home Screen',
+    iosStep1: '1. Tap the Share button in Safari toolbar.',
+    iosStep2: '2. Scroll down and tap "Add to Home Screen".',
+    close: 'Close',
+  },
 } as const;
 
 export type StringsSchema = {

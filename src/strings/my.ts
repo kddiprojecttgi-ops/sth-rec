@@ -293,4 +293,12 @@ export const my: StringsSchema = {
     safeguard2: 'အကြိမ်ရေကန့်သတ်မှုနှင့် အလိုအလျောက် လော့ခ်ချခြင်းစနစ်',
     safeguard3: 'MMK နှင့် THB သီးခြားစာရင်းများနှင့် အလိုအလျောက် Audit မှတ်တမ်း',
   },
+  pwa: {
+    installApp: 'App ထည့်သွင်းမည်',
+    installIOS: 'Home Screen ထည့်ရန်',
+    iosModalTitle: 'iPhone / iPad Home Screen သို့ ထည့်သွင်းနည်း',
+    iosStep1: '၁။ Safari အောက်ခြေရှိ Share ခလုတ်ကို နှိပ်ပါ။',
+    iosStep2: '၂။ အောက်သို့ဆွဲချပြီး "Add to Home Screen" ကို ရွေးချယ်ပါ။',
+    close: 'ပိတ်မည်',
+  },
 };

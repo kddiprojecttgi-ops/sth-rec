@@ -16,6 +16,7 @@ import { api, setAuthToken, setUnauthorizedHandler } from './services/api.ts';
 import { getStrings } from './strings/index.ts';
 import type { LanguageCode, PageRoute, UserPreferences } from './types/index.ts';
 import { PinLockScreen } from './components/common/PinLockScreen.tsx';
+import { PWAInstallButton } from './components/common/PWAInstallButton.tsx';
 import { ToastContainer, type ToastMessage } from './components/common/Toast.tsx';
 import { DashboardView } from './components/dashboard/DashboardView.tsx';
 import { IncomeView } from './components/income/IncomeView.tsx';
@@ -229,9 +230,16 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Desktop Left Navy Sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col bg-slate-900 text-slate-100 lg:flex no-print">
-        <div className="border-b border-slate-800 px-5 py-5">
-          <h1 className="text-base font-bold tracking-tight text-white">{strings.appName}</h1>
-          <p className="mt-1 text-[11px] leading-snug text-slate-400">{strings.appSubtitle}</p>
+        <div className="flex items-center gap-3 border-b border-slate-800 px-5 py-5">
+          <img
+            src="/pwa-192x192.png"
+            alt={strings.appName}
+            className="h-9 w-9 shrink-0 rounded-lg border border-slate-700 bg-white object-cover"
+          />
+          <div className="min-w-0">
+            <h1 className="truncate text-base font-bold tracking-tight text-white">{strings.appName}</h1>
+            <p className="mt-0.5 truncate text-[11px] leading-snug text-slate-400">{strings.appSubtitle}</p>
+          </div>
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
@@ -257,6 +265,7 @@ export default function App() {
         </nav>
 
         <div className="space-y-2 border-t border-slate-800 p-3">
+          <PWAInstallButton strings={strings} variant="sidebar" />
           <button
             type="button"
             onClick={() => void handleToggleLanguage(prefs.language === 'my' ? 'en' : 'my')}
@@ -297,6 +306,7 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton strings={strings} variant="header" />
           <button
             type="button"
             onClick={() => void handleToggleLanguage(prefs.language === 'my' ? 'en' : 'my')}
@@ -372,6 +382,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <PWAInstallButton strings={strings} variant="header" />
             <button
               type="button"
               onClick={() => setRoute('expenses')}
