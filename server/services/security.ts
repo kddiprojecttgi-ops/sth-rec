@@ -5,7 +5,12 @@ const TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours max server token lifetime
 
 function getSessionSecret(): string {
   const envSecret = process.env.SESSION_SECRET?.trim();
-  return envSecret && envSecret.length >= 16 ? envSecret : EPHEMERAL_SESSION_SECRET;
+  if (envSecret && envSecret.length >= 16) return envSecret;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (serviceKey) {
+    return crypto.createHash('sha256').update(`daily-expense-session:${serviceKey}`).digest('hex');
+  }
+  return EPHEMERAL_SESSION_SECRET;
 }
 
 export function isValidPinFormat(pin: unknown): pin is string {
