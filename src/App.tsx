@@ -38,6 +38,7 @@ const DEFAULT_PREFS: UserPreferences = {
 export default function App() {
   const [booting, setBooting] = useState(true);
   const [pinConfigured, setPinConfigured] = useState(true);
+  const [pinLength, setPinLength] = useState<number | undefined>(undefined);
   const [envPinActive, setEnvPinActive] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
@@ -81,6 +82,7 @@ export default function App() {
     try {
       const status = await api.getAuthStatus();
       setPinConfigured(status.pinConfigured);
+      setPinLength(status.pinLength);
       setEnvPinActive(status.envPinActive);
       setDbMode(status.dbMode);
       if (status.language) {
@@ -105,6 +107,9 @@ export default function App() {
     try {
       const res = await api.getSettings();
       setPrefs(res.preferences);
+      if (res.preferences.pinLength) {
+        setPinLength(res.preferences.pinLength);
+      }
       setDbMode(res.dbMode);
       setEnvPinActive(res.envPinActive);
     } catch {
@@ -193,6 +198,7 @@ export default function App() {
       <>
         <PinLockScreen
           pinConfigured={pinConfigured}
+          pinLength={pinLength}
           envPinActive={envPinActive}
           language={prefs.language}
           sessionExpiredNotice={sessionExpiredNotice}

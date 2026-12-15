@@ -44,8 +44,11 @@ authRouter.get('/status', async (req, res, next) => {
       }
     }
 
+    const pinLength = envPin ? envPin.length : (security.preferences?.pinLength ?? undefined);
+
     res.json({
       pinConfigured,
+      pinLength,
       envPinActive: Boolean(envPin),
       authenticated,
       dbMode: db.dbMode,
@@ -76,7 +79,7 @@ authRouter.post('/setup-pin', async (req, res, next) => {
     }
 
     const { hash, salt } = hashPin(pin);
-    const tokenVersion = await db.setInitialPinIfUnset(hash, salt);
+    const tokenVersion = await db.setInitialPinIfUnset(hash, salt, pin.length);
     const session = createSessionToken(tokenVersion);
     res.status(201).json({
       token: session.token,
@@ -139,6 +142,9 @@ authRouter.post('/verify', async (req, res, next) => {
     }
 
     clearPinFailures(clientKey);
+    if (!envPin && !security.preferences?.pinLength) {
+      await db.updatePreferences({ pinLength: pin.length }).catch(() => {});
+    }
     const session = createSessionToken(security.token_version);
     res.json({
       token: session.token,
@@ -207,7 +213,7 @@ authRouter.post('/change-pin', requireAuth, async (req, res, next) => {
 
     clearPinFailures(clientKey);
     const { hash, salt } = hashPin(newPin);
-    const nextVersion = await db.updatePinAndBumpVersion(hash, salt);
+    const nextVersion = await db.updatePinAndBumpVersion(hash, salt, newPin.length);
     const session = createSessionToken(nextVersion);
 
     res.json({

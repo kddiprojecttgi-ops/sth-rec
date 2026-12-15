@@ -243,6 +243,7 @@ class LedgerDatabaseService {
         parsed.autoLockMinutes === 5 || parsed.autoLockMinutes === 30 || parsed.autoLockMinutes === 60
           ? parsed.autoLockMinutes
           : 15,
+      pinLength: typeof parsed.pinLength === 'number' && parsed.pinLength >= 4 && parsed.pinLength <= 8 ? parsed.pinLength : undefined,
     };
   }
 
@@ -293,17 +294,18 @@ class LedgerDatabaseService {
     };
   }
 
-  async setInitialPinIfUnset(pinHash: string, pinSalt: string): Promise<number> {
+  async setInitialPinIfUnset(pinHash: string, pinSalt: string, pinLength?: number): Promise<number> {
     this.ensureReady();
+    const current = await this.getAppSecurity();
+    if (current.pin_hash) {
+      throw new DomainError('PIN is already configured.', 409, 'PIN_ALREADY_SET');
+    }
+    const nextVer = current.token_version + 1;
+    const nextPrefs = pinLength ? { ...current.preferences, pinLength } : current.preferences;
     if (this.supabase) {
-      const current = await this.getAppSecurity();
-      if (current.pin_hash) {
-        throw new DomainError('PIN is already configured.', 409, 'PIN_ALREADY_SET');
-      }
-      const nextVer = current.token_version + 1;
       const { error } = await this.supabase
         .from('app_settings')
-        .update({ pin_hash: pinHash, pin_salt: pinSalt, token_version: nextVer })
+        .update({ pin_hash: pinHash, pin_salt: pinSalt, token_version: nextVer, preferences: nextPrefs })
         .eq('id', 1)
         .is('pin_hash', null);
       if (error) throw new DomainError(error.message, 500, 'DB_ERROR');
@@ -318,32 +320,30 @@ class LedgerDatabaseService {
       if (row.pin_hash) {
         throw new DomainError('PIN is already configured.', 409, 'PIN_ALREADY_SET');
       }
-      const nextVer = row.token_version + 1;
       this.sqlite!
-        .prepare('UPDATE app_settings SET pin_hash = ?, pin_salt = ?, token_version = ?, updated_at = ? WHERE id = 1')
-        .run(pinHash, pinSalt, nextVer, new Date().toISOString());
+        .prepare('UPDATE app_settings SET pin_hash = ?, pin_salt = ?, token_version = ?, preferences = ?, updated_at = ? WHERE id = 1')
+        .run(pinHash, pinSalt, nextVer, JSON.stringify(nextPrefs), new Date().toISOString());
       return nextVer;
     });
     return tx();
   }
 
-  async updatePinAndBumpVersion(pinHash: string, pinSalt: string): Promise<number> {
+  async updatePinAndBumpVersion(pinHash: string, pinSalt: string, pinLength?: number): Promise<number> {
+    const current = await this.getAppSecurity();
+    const nextVer = current.token_version + 1;
+    const nextPrefs = pinLength ? { ...current.preferences, pinLength } : current.preferences;
     if (this.supabase) {
-      const current = await this.getAppSecurity();
-      const nextVer = current.token_version + 1;
       const { error } = await this.supabase
         .from('app_settings')
-        .update({ pin_hash: pinHash, pin_salt: pinSalt, token_version: nextVer })
+        .update({ pin_hash: pinHash, pin_salt: pinSalt, token_version: nextVer, preferences: nextPrefs })
         .eq('id', 1);
       if (error) throw new DomainError(error.message, 500, 'DB_ERROR');
       return nextVer;
     }
 
-    const current = await this.getAppSecurity();
-    const nextVer = current.token_version + 1;
     this.sqlite!
-      .prepare('UPDATE app_settings SET pin_hash = ?, pin_salt = ?, token_version = ?, updated_at = ? WHERE id = 1')
-      .run(pinHash, pinSalt, nextVer, new Date().toISOString());
+      .prepare('UPDATE app_settings SET pin_hash = ?, pin_salt = ?, token_version = ?, preferences = ?, updated_at = ? WHERE id = 1')
+      .run(pinHash, pinSalt, nextVer, JSON.stringify(nextPrefs), new Date().toISOString());
     return nextVer;
   }
 

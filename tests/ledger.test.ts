@@ -220,4 +220,15 @@ describe('Security & PIN Session Verification', () => {
     expect(verifySessionToken(token, 4)).toBeNull();
     expect(verifySessionToken(`${token}tampered`, 3)).toBeNull();
   });
+
+  it('validates PIN format from 4 to 8 digits', () => {
+    const validPins = ['1234', '12345', '123456', '12345678'];
+    const invalidPins = ['123', '123456789', 'abcd', '12a4', ''];
+    validPins.forEach((pin) => {
+      expect(/^\d{4,8}$/.test(pin)).toBe(true);
+    });
+    invalidPins.forEach((pin) => {
+      expect(/^\d{4,8}$/.test(pin)).toBe(false);
+    });
+  });
 });

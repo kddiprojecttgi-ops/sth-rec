@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Delete, Globe, Lock, ShieldCheck } from 'lucide-react';
+import { Delete, Globe, Loader2, Lock, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../../services/api.ts';
 import type { LanguageCode } from '../../types/index.ts';
 import { getStrings } from '../../strings/index.ts';
 
 interface PinLockScreenProps {
   pinConfigured: boolean;
+  pinLength?: number;
   envPinActive: boolean;
   language: LanguageCode;
   sessionExpiredNotice: boolean;
@@ -15,6 +16,7 @@ interface PinLockScreenProps {
 
 export function PinLockScreen({
   pinConfigured,
+  pinLength,
   envPinActive,
   language,
   sessionExpiredNotice,
@@ -36,30 +38,17 @@ export function PinLockScreen({
     return () => window.clearInterval(timer);
   }, [lockSeconds]);
 
-  const appendDigit = (digit: string) => {
-    if (lockSeconds > 0 || loading) return;
-    setError(null);
-    setPin((prev) => (prev.length < 8 ? prev + digit : prev));
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeVerify = async (pinValue: string) => {
     if (loading || lockSeconds > 0) return;
-    setError(null);
-
-    if (!/^\d{4,8}$/.test(pin)) {
+    if (!/^\d{4,8}$/.test(pinValue)) {
       setError(strings.auth.invalidPinFormat);
       return;
     }
 
-    if (!pinConfigured && pin !== confirmPin) {
-      setError(strings.auth.pinMismatch);
-      return;
-    }
-
     setLoading(true);
+    setError(null);
     try {
-      const res = pinConfigured ? await api.verifyPin(pin) : await api.setupPin(pin, confirmPin);
+      const res = await api.verifyPin(pinValue);
       onAuthenticated(res.token, res.expiresAt);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -79,6 +68,59 @@ export function PinLockScreen({
       setLoading(false);
     }
   };
+
+  const appendDigit = (digit: string) => {
+    if (lockSeconds > 0 || loading) return;
+    setError(null);
+    const maxLen = pinConfigured && pinLength ? pinLength : 8;
+    if (pin.length >= maxLen) return;
+    const nextPin = pin + digit;
+    setPin(nextPin);
+
+    // Auto verify once target PIN length is reached
+    if (pinConfigured && pinLength && nextPin.length === pinLength) {
+      void executeVerify(nextPin);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loading || lockSeconds > 0) return;
+    setError(null);
+
+    if (pinConfigured) {
+      await executeVerify(pin);
+      return;
+    }
+
+    if (!/^\d{4,8}$/.test(pin)) {
+      setError(strings.auth.invalidPinFormat);
+      return;
+    }
+
+    if (pin !== confirmPin) {
+      setError(strings.auth.pinMismatch);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await api.setupPin(pin, confirmPin);
+      onAuthenticated(res.token, res.expiresAt);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message);
+      } else {
+        setError(strings.common.networkError);
+      }
+      setPin('');
+      setConfirmPin('');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const effectiveMaxLen = pinConfigured && pinLength ? pinLength : 8;
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-slate-900 px-4 py-8">
@@ -133,16 +175,40 @@ export function PinLockScreen({
               type="password"
               inputMode="numeric"
               pattern="\d*"
-              maxLength={8}
+              maxLength={effectiveMaxLen}
               value={pin}
+              disabled={loading || lockSeconds > 0}
               onChange={(e) => {
                 setError(null);
-                setPin(e.target.value.replace(/\D/g, '').slice(0, 8));
+                const nextVal = e.target.value.replace(/\D/g, '').slice(0, effectiveMaxLen);
+                setPin(nextVal);
+                if (pinConfigured && pinLength && nextVal.length === pinLength) {
+                  void executeVerify(nextVal);
+                }
               }}
-              placeholder={strings.auth.pinPlaceholder}
+              placeholder={
+                pinConfigured && pinLength
+                  ? `${pinLength} ${language === 'my' ? 'လုံး ထည့်ပါ' : 'digits'}`
+                  : strings.auth.pinPlaceholder
+              }
               autoFocus
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal focus:border-slate-900 focus:bg-white focus:outline-none"
+              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal focus:border-slate-900 focus:bg-white focus:outline-none disabled:opacity-50"
             />
+
+            {pinConfigured && pinLength && (
+              <div className="mt-2.5 flex items-center justify-center gap-2" aria-hidden="true">
+                {Array.from({ length: pinLength }).map((_, idx) => (
+                  <span
+                    key={idx}
+                    className={`inline-block h-2.5 w-2.5 rounded-full transition-all duration-150 ${
+                      idx < pin.length
+                        ? 'scale-115 bg-slate-900'
+                        : 'border border-slate-300 bg-slate-100'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
           </div>
 
           {!pinConfigured && (
@@ -156,12 +222,13 @@ export function PinLockScreen({
                 pattern="\d*"
                 maxLength={8}
                 value={confirmPin}
+                disabled={loading || lockSeconds > 0}
                 onChange={(e) => {
                   setError(null);
                   setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 8));
                 }}
                 placeholder={strings.auth.pinPlaceholder}
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal focus:border-slate-900 focus:bg-white focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-center font-mono text-lg tracking-[0.35em] text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:tracking-normal focus:border-slate-900 focus:bg-white focus:outline-none disabled:opacity-50"
               />
             </div>
           )}
@@ -173,7 +240,7 @@ export function PinLockScreen({
                   key={digit}
                   type="button"
                   onClick={() => appendDigit(digit)}
-                  disabled={lockSeconds > 0 || loading}
+                  disabled={lockSeconds > 0 || loading || (pinLength !== undefined && pin.length >= pinLength)}
                   className="rounded-xl border border-slate-200 bg-slate-50 py-3 font-mono text-base font-semibold text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 disabled:opacity-40"
                 >
                   {digit}
@@ -183,14 +250,14 @@ export function PinLockScreen({
                 type="button"
                 onClick={() => setPin('')}
                 disabled={lockSeconds > 0 || loading}
-                className="rounded-xl border border-slate-200 bg-white py-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50"
+                className="rounded-xl border border-slate-200 bg-white py-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
               >
                 {strings.auth.clearButton}
               </button>
               <button
                 type="button"
                 onClick={() => appendDigit('0')}
-                disabled={lockSeconds > 0 || loading}
+                disabled={lockSeconds > 0 || loading || (pinLength !== undefined && pin.length >= pinLength)}
                 className="rounded-xl border border-slate-200 bg-slate-50 py-3 font-mono text-base font-semibold text-slate-900 transition-colors hover:bg-slate-100 active:bg-slate-200 disabled:opacity-40"
               >
                 0
@@ -198,8 +265,8 @@ export function PinLockScreen({
               <button
                 type="button"
                 onClick={() => setPin((prev) => prev.slice(0, -1))}
-                disabled={lockSeconds > 0 || loading}
-                className="flex items-center justify-center rounded-xl border border-slate-200 bg-white py-3 text-slate-600 transition-colors hover:bg-slate-50"
+                disabled={lockSeconds > 0 || loading || pin.length === 0}
+                className="flex items-center justify-center rounded-xl border border-slate-200 bg-white py-3 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
                 aria-label="Backspace"
               >
                 <Delete className="h-4 w-4" />
@@ -209,14 +276,19 @@ export function PinLockScreen({
 
           <button
             type="submit"
-            disabled={loading || lockSeconds > 0}
-            className="w-full rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={loading || lockSeconds > 0 || (pinConfigured && pin.length < 4)}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {loading
-              ? strings.common.submitting
-              : pinConfigured
-                ? strings.auth.unlockButton
-                : strings.auth.setupButton}
+            {loading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>{strings.common.submitting}</span>
+              </>
+            ) : pinConfigured ? (
+              strings.auth.unlockButton
+            ) : (
+              strings.auth.setupButton
+            )}
           </button>
         </form>
       </div>

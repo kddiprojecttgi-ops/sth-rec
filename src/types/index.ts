@@ -164,6 +164,7 @@ export interface UserPreferences {
   timeFormat: TimeFormatMode;
   defaultPageSize: 20 | 50 | 100;
   autoLockMinutes: 5 | 15 | 30 | 60;
+  pinLength?: number;
 }
 
 export interface PaginatedResponse<T> {
@@ -177,6 +178,7 @@ export interface PaginatedResponse<T> {
 export interface AuthStatusResponse {
   pinConfigured: boolean;
   envPinActive: boolean;
+  pinLength?: number;
   authenticated: boolean;
   dbMode: 'supabase' | 'local';
   expiresAt?: number;

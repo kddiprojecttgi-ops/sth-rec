@@ -4,21 +4,25 @@ import { ledgerRouter } from './routes/ledger.ts';
 import { securityHeaders } from './middleware/auth.ts';
 import { DomainError } from './services/db.ts';
 
-export function createApiApp(): Express {
+export function createApiApp(options: { mountRootApi?: boolean } = {}): Express {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(securityHeaders);
+  app.use(options.mountRootApi ? '/' : '/api', securityHeaders);
   app.use(express.json({ limit: '10mb' }));
 
-  app.get('/api/health', (_req, res) => {
+  const healthPaths = options.mountRootApi ? ['/api/health', '/health'] : ['/api/health'];
+  const authPaths = options.mountRootApi ? ['/api/auth', '/auth'] : ['/api/auth'];
+  const ledgerPaths = options.mountRootApi ? ['/api', '/'] : ['/api'];
+
+  app.get(healthPaths, (_req, res) => {
     res.json({ status: 'ok' });
   });
 
-  app.use('/api/auth', authRouter);
-  app.use('/api', ledgerRouter);
+  app.use(authPaths, authRouter);
+  app.use(ledgerPaths, ledgerRouter);
 
   // API error handler
-  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  app.use(options.mountRootApi ? '/' : '/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, code: err.code });
       return;
