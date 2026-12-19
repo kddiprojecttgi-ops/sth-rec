@@ -211,7 +211,7 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
         sortBy,
         sortDir,
       });
-      exportRepaymentsExcel(rows, strings, prefs);
+      await exportRepaymentsExcel(rows, strings, prefs);
       onSuccess(strings.reports.excelSuccess);
     } catch (err) {
       onError(err instanceof Error ? err.message : strings.common.unexpectedError);

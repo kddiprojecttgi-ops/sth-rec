@@ -201,7 +201,7 @@ export function IncomeView({ strings, prefs, onSuccess, onError }: IncomeViewPro
         sortBy,
         sortDir,
       });
-      exportIncomesExcel(rows, strings, prefs);
+      await exportIncomesExcel(rows, strings, prefs);
       onSuccess(strings.reports.excelSuccess);
     } catch (err) {
       onError(err instanceof Error ? err.message : strings.common.unexpectedError);

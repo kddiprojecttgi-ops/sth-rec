@@ -1,5 +1,5 @@
-import { Router } from 'express';
-import { db, DomainError } from '../services/db.ts';
+import { Router, type Response } from 'express';
+import { db, DomainError, type AppSecurityRow } from '../services/db.ts';
 import {
   computeDashboardSummary,
   computeReportSummary,
@@ -28,10 +28,14 @@ function parseQuerySortDir(val: unknown): SortDirection {
   return val === 'asc' ? 'asc' : 'desc';
 }
 
+async function getSecurityFromRes(res: Response): Promise<AppSecurityRow> {
+  return (res.locals.appSecurity as AppSecurityRow | undefined) ?? db.getAppSecurity();
+}
+
 // Dashboard
 ledgerRouter.get('/dashboard', async (req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     const timezone = String(req.query.timezone || security.preferences.timezone || 'Asia/Yangon');
     const month =
       typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
@@ -60,7 +64,7 @@ ledgerRouter.get('/dashboard', async (req, res, next) => {
 // Incomes CRUD
 ledgerRouter.get('/incomes', async (req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     const result = await db.listIncomes({
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
@@ -80,7 +84,7 @@ ledgerRouter.get('/incomes', async (req, res, next) => {
 
 ledgerRouter.get('/incomes/export', async (req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     const result = await db.listIncomes({
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
@@ -154,7 +158,7 @@ ledgerRouter.delete('/incomes/:id', async (req, res, next) => {
 // Expenses CRUD
 ledgerRouter.get('/expenses', async (req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     const cat = req.query.category;
     const category: ExpenseCategory | 'all' =
       cat === 'personal' || cat === 'business' || cat === 'advance' ? cat : 'all';
@@ -179,7 +183,7 @@ ledgerRouter.get('/expenses', async (req, res, next) => {
 
 ledgerRouter.get('/expenses/export', async (req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     const cat = req.query.category;
     const category: ExpenseCategory | 'all' =
       cat === 'personal' || cat === 'business' || cat === 'advance' ? cat : 'all';
@@ -275,7 +279,7 @@ ledgerRouter.get('/advances', async (_req, res, next) => {
 
 ledgerRouter.get('/repayments', async (req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     const result = await db.listRepayments({
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
@@ -295,7 +299,7 @@ ledgerRouter.get('/repayments', async (req, res, next) => {
 
 ledgerRouter.get('/repayments/export', async (req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     const result = await db.listRepayments({
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
@@ -374,7 +378,7 @@ ledgerRouter.delete('/repayments/:id', async (req, res, next) => {
 // Reports
 ledgerRouter.get('/reports', async (req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     const timezone = String(req.query.timezone || security.preferences.timezone || 'Asia/Yangon');
     const mode = req.query.mode === 'range' ? 'range' : 'month';
     const month =
@@ -409,7 +413,7 @@ ledgerRouter.get('/reports', async (req, res, next) => {
 // Audit Logs (Read-only)
 ledgerRouter.get('/audit-logs', async (req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     const t = req.query.tableName;
     const tableName = t === 'incomes' || t === 'expenses' || t === 'advance_repayments' ? t : 'all';
     const a = req.query.action;
@@ -434,7 +438,7 @@ ledgerRouter.get('/audit-logs', async (req, res, next) => {
 // Settings
 ledgerRouter.get('/settings', async (_req, res, next) => {
   try {
-    const security = await db.getAppSecurity();
+    const security = await getSecurityFromRes(res);
     res.json({
       preferences: security.preferences,
       dbMode: db.dbMode,

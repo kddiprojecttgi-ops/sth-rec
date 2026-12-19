@@ -18,6 +18,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return;
     }
 
+    res.locals.appSecurity = security;
     next();
   } catch (err) {
     next(err);

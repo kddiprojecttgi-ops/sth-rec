@@ -2,7 +2,7 @@ import { en, type StringsSchema } from './en.ts';
 import { my } from './my.ts';
 import type { LanguageCode } from '../types/index.ts';
 
-export const stringsByLanguage: Record<LanguageCode, StringsSchema> = {
+const stringsByLanguage: Record<LanguageCode, StringsSchema> = {
   my,
   en,
 };

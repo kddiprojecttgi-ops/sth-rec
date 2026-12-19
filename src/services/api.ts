@@ -23,10 +23,6 @@ export function setAuthToken(token: string | null): void {
   memoryToken = token;
 }
 
-export function getAuthToken(): string | null {
-  return memoryToken;
-}
-
 export function setUnauthorizedHandler(cb: () => void): void {
   onUnauthorizedCallback = cb;
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -18,13 +18,27 @@ import type { LanguageCode, PageRoute, UserPreferences } from './types/index.ts'
 import { PinLockScreen } from './components/common/PinLockScreen.tsx';
 import { PWAInstallButton } from './components/common/PWAInstallButton.tsx';
 import { ToastContainer, type ToastMessage } from './components/common/Toast.tsx';
-import { DashboardView } from './components/dashboard/DashboardView.tsx';
-import { IncomeView } from './components/income/IncomeView.tsx';
-import { ExpensesView } from './components/expenses/ExpensesView.tsx';
-import { RepaymentsView } from './components/repayments/RepaymentsView.tsx';
-import { ReportsView } from './components/reports/ReportsView.tsx';
-import { AuditView } from './components/audit/AuditView.tsx';
-import { SettingsView } from './components/settings/SettingsView.tsx';
+const DashboardView = lazy(() =>
+  import('./components/dashboard/DashboardView.tsx').then((m) => ({ default: m.DashboardView }))
+);
+const IncomeView = lazy(() =>
+  import('./components/income/IncomeView.tsx').then((m) => ({ default: m.IncomeView }))
+);
+const ExpensesView = lazy(() =>
+  import('./components/expenses/ExpensesView.tsx').then((m) => ({ default: m.ExpensesView }))
+);
+const RepaymentsView = lazy(() =>
+  import('./components/repayments/RepaymentsView.tsx').then((m) => ({ default: m.RepaymentsView }))
+);
+const ReportsView = lazy(() =>
+  import('./components/reports/ReportsView.tsx').then((m) => ({ default: m.ReportsView }))
+);
+const AuditView = lazy(() =>
+  import('./components/audit/AuditView.tsx').then((m) => ({ default: m.AuditView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/settings/SettingsView.tsx').then((m) => ({ default: m.SettingsView }))
+);
 
 const DEFAULT_PREFS: UserPreferences = {
   language: 'my',
@@ -394,59 +408,67 @@ export default function App() {
         </header>
 
         <main className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 lg:px-8">
-          {route === 'dashboard' && (
-            <DashboardView strings={strings} prefs={prefs} onError={handleError} />
-          )}
-          {route === 'income' && (
-            <IncomeView
-              strings={strings}
-              prefs={prefs}
-              onSuccess={handleSuccess}
-              onError={handleError}
-            />
-          )}
-          {route === 'expenses' && (
-            <ExpensesView
-              strings={strings}
-              prefs={prefs}
-              onSuccess={handleSuccess}
-              onError={handleError}
-            />
-          )}
-          {route === 'repayments' && (
-            <RepaymentsView
-              strings={strings}
-              prefs={prefs}
-              onSuccess={handleSuccess}
-              onError={handleError}
-            />
-          )}
-          {route === 'reports' && (
-            <ReportsView
-              strings={strings}
-              prefs={prefs}
-              onSuccess={handleSuccess}
-              onError={handleError}
-            />
-          )}
-          {route === 'audit' && (
-            <AuditView strings={strings} prefs={prefs} onError={handleError} />
-          )}
-          {route === 'settings' && (
-            <SettingsView
-              strings={strings}
-              prefs={prefs}
-              dbMode={dbMode}
-              envPinActive={envPinActive}
-              onPreferencesUpdated={(updated) => setPrefs(updated)}
-              onTokenUpdated={(tok, exp) => {
-                setAuthToken(tok);
-                setExpiresAt(exp);
-              }}
-              onSuccess={handleSuccess}
-              onError={handleError}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="flex min-h-[240px] items-center justify-center text-sm font-medium text-slate-500">
+                {strings.common.loading}
+              </div>
+            }
+          >
+            {route === 'dashboard' && (
+              <DashboardView strings={strings} prefs={prefs} onError={handleError} />
+            )}
+            {route === 'income' && (
+              <IncomeView
+                strings={strings}
+                prefs={prefs}
+                onSuccess={handleSuccess}
+                onError={handleError}
+              />
+            )}
+            {route === 'expenses' && (
+              <ExpensesView
+                strings={strings}
+                prefs={prefs}
+                onSuccess={handleSuccess}
+                onError={handleError}
+              />
+            )}
+            {route === 'repayments' && (
+              <RepaymentsView
+                strings={strings}
+                prefs={prefs}
+                onSuccess={handleSuccess}
+                onError={handleError}
+              />
+            )}
+            {route === 'reports' && (
+              <ReportsView
+                strings={strings}
+                prefs={prefs}
+                onSuccess={handleSuccess}
+                onError={handleError}
+              />
+            )}
+            {route === 'audit' && (
+              <AuditView strings={strings} prefs={prefs} onError={handleError} />
+            )}
+            {route === 'settings' && (
+              <SettingsView
+                strings={strings}
+                prefs={prefs}
+                dbMode={dbMode}
+                envPinActive={envPinActive}
+                onPreferencesUpdated={(updated) => setPrefs(updated)}
+                onTokenUpdated={(tok, exp) => {
+                  setAuthToken(tok);
+                  setExpiresAt(exp);
+                }}
+                onSuccess={handleSuccess}
+                onError={handleError}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 

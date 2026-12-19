@@ -1,6 +1,4 @@
-import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import type { jsPDF as JsPDFType } from 'jspdf';
 import type {
   AdvanceRepaymentRecord,
   ExpenseRecord,
@@ -25,42 +23,52 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-async function registerPdfFonts(doc: jsPDF): Promise<{ latinFont: string; myanmarFont: string }> {
-  let latinFont = 'helvetica';
-  let myanmarFont = 'helvetica';
+let cachedLatinFontBase64: string | null = null;
+let cachedMyanmarFontBase64: string | null = null;
 
+async function fetchFontBase64(url: string): Promise<string | null> {
   try {
-    const latinRes = await fetch('/fonts/NotoSans-Regular.ttf');
-    if (latinRes.ok) {
-      const buf = await latinRes.arrayBuffer();
-      doc.addFileToVFS('NotoSans-Regular.ttf', arrayBufferToBase64(buf));
-      doc.addFont('NotoSans-Regular.ttf', 'NotoSans', 'normal');
-      latinFont = 'NotoSans';
-    }
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    return arrayBufferToBase64(await res.arrayBuffer());
   } catch {
-    // fallback to helvetica
+    return null;
+  }
+}
+
+async function registerPdfFonts(doc: JsPDFType): Promise<{ latinFont: string; myanmarFont: string }> {
+  if (cachedLatinFontBase64 === null || cachedMyanmarFontBase64 === null) {
+    const [latin, myanmar] = await Promise.all([
+      cachedLatinFontBase64 === null ? fetchFontBase64('/fonts/NotoSans-Regular.ttf') : cachedLatinFontBase64,
+      cachedMyanmarFontBase64 === null ? fetchFontBase64('/fonts/NotoSansMyanmar-Regular.ttf') : cachedMyanmarFontBase64,
+    ]);
+    if (latin) cachedLatinFontBase64 = latin;
+    if (myanmar) cachedMyanmarFontBase64 = myanmar;
   }
 
-  try {
-    const myRes = await fetch('/fonts/NotoSansMyanmar-Regular.ttf');
-    if (myRes.ok) {
-      const buf = await myRes.arrayBuffer();
-      doc.addFileToVFS('NotoSansMyanmar-Regular.ttf', arrayBufferToBase64(buf));
-      doc.addFont('NotoSansMyanmar-Regular.ttf', 'NotoSansMyanmar', 'normal');
-      myanmarFont = 'NotoSansMyanmar';
-    }
-  } catch {
-    // fallback
+  let latinFont = 'helvetica';
+  if (cachedLatinFontBase64) {
+    doc.addFileToVFS('NotoSans-Regular.ttf', cachedLatinFontBase64);
+    doc.addFont('NotoSans-Regular.ttf', 'NotoSans', 'normal');
+    latinFont = 'NotoSans';
+  }
+
+  let myanmarFont = 'helvetica';
+  if (cachedMyanmarFontBase64) {
+    doc.addFileToVFS('NotoSansMyanmar-Regular.ttf', cachedMyanmarFontBase64);
+    doc.addFont('NotoSansMyanmar-Regular.ttf', 'NotoSansMyanmar', 'normal');
+    myanmarFont = 'NotoSansMyanmar';
   }
 
   return { latinFont, myanmarFont };
 }
 
-export function exportIncomesExcel(
+export async function exportIncomesExcel(
   rows: IncomeRecord[],
   strings: StringsSchema,
   prefs: UserPreferences
-): void {
+): Promise<void> {
+  const XLSX = await import('xlsx');
   const sheetRows = rows.map((row, idx) => ({
     [strings.common.rowNo]: idx + 1,
     [strings.common.dateTime]: formatDateTime(row.created_at, prefs),
@@ -74,11 +82,12 @@ export function exportIncomesExcel(
   XLSX.writeFile(wb, `incomes_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-export function exportExpensesExcel(
+export async function exportExpensesExcel(
   rows: ExpenseRecord[],
   strings: StringsSchema,
   prefs: UserPreferences
-): void {
+): Promise<void> {
+  const XLSX = await import('xlsx');
   const categoryLabel = (c: ExpenseRecord['category']) =>
     c === 'personal'
       ? strings.categories.personal
@@ -101,11 +110,12 @@ export function exportExpensesExcel(
   XLSX.writeFile(wb, `expenses_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-export function exportRepaymentsExcel(
+export async function exportRepaymentsExcel(
   rows: AdvanceRepaymentRecord[],
   strings: StringsSchema,
   prefs: UserPreferences
-): void {
+): Promise<void> {
+  const XLSX = await import('xlsx');
   const sheetRows = rows.map((row, idx) => ({
     [strings.common.rowNo]: idx + 1,
     [strings.common.dateTime]: formatDateTime(row.created_at, prefs),
@@ -120,12 +130,14 @@ export function exportRepaymentsExcel(
   XLSX.writeFile(wb, `advance_repayments_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-export function exportMonthlyReportExcel(
+export async function exportMonthlyReportExcel(
   report: ReportSummary,
   strings: StringsSchema,
   prefs: UserPreferences
-): void {
+): Promise<void> {
+  const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
+  const generatedStr = formatDateTime(new Date().toISOString(), prefs);
 
   const summaryRows = [
     {
@@ -135,8 +147,8 @@ export function exportMonthlyReportExcel(
     },
     {
       Metric: strings.reports.generatedOn,
-      MMK: formatDateTime(new Date().toISOString(), prefs),
-      THB: formatDateTime(new Date().toISOString(), prefs),
+      MMK: generatedStr,
+      THB: generatedStr,
     },
     {
       Metric: strings.reports.incomeMmk + ' / ' + strings.reports.incomeThb,
@@ -164,8 +176,7 @@ export function exportMonthlyReportExcel(
       THB: report.outstandingAdvanceThb,
     },
   ];
-  const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
-  XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Summary');
 
   const categoryRows = report.categoryBreakdown.map((item) => ({
     Category:
@@ -179,8 +190,7 @@ export function exportMonthlyReportExcel(
     THB: item.amount_thb,
     'THB %': item.percent_thb,
   }));
-  const wsCategories = XLSX.utils.json_to_sheet(categoryRows);
-  XLSX.utils.book_append_sheet(wb, wsCategories, 'Categories');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(categoryRows), 'Categories');
 
   const trendRows = report.monthlySeries.map((p) => ({
     Month: p.month,
@@ -191,8 +201,7 @@ export function exportMonthlyReportExcel(
     'Expense (THB)': p.expense_thb,
     'Repayment (THB)': p.repayment_thb,
   }));
-  const wsTrend = XLSX.utils.json_to_sheet(trendRows);
-  XLSX.utils.book_append_sheet(wb, wsTrend, 'MonthlyTrend');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(trendRows), 'MonthlyTrend');
 
   XLSX.writeFile(wb, `financial_report_${report.startDate}_to_${report.endDate}.xlsx`);
 }
@@ -202,13 +211,16 @@ export async function exportMonthlyReportPdf(
   strings: StringsSchema,
   prefs: UserPreferences
 ): Promise<void> {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const { latinFont, myanmarFont } = await registerPdfFonts(doc);
 
   const pickFont = (text: string) => (containsMyanmar(text) ? myanmarFont : latinFont);
   const generatedStr = formatDateTime(new Date().toISOString(), prefs);
 
-  // Header
   doc.setFont(pickFont(strings.appName), 'normal');
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
@@ -227,16 +239,9 @@ export async function exportMonthlyReportPdf(
   doc.setFont(pickFont(genText), 'normal');
   doc.text(genText, 40, 98);
 
-  // Summary Table
   autoTable(doc, {
     startY: 118,
-    head: [
-      [
-        strings.reports.periodLabel,
-        strings.common.mmk,
-        strings.common.thb,
-      ],
-    ],
+    head: [[strings.reports.periodLabel, strings.common.mmk, strings.common.thb]],
     body: [
       [
         strings.dashboard.chartIncome,
@@ -275,12 +280,10 @@ export async function exportMonthlyReportPdf(
       font: prefs.language === 'my' ? myanmarFont : latinFont,
     },
     didParseCell: (data) => {
-      const txt = String(data.cell.raw ?? '');
-      data.cell.styles.font = pickFont(txt);
+      data.cell.styles.font = pickFont(String(data.cell.raw ?? ''));
     },
   });
 
-  // Category Breakdown Table
   const lastY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 280;
   doc.setFont(pickFont(strings.reports.categoryReportTitle), 'normal');
   doc.setFontSize(11);
@@ -289,15 +292,7 @@ export async function exportMonthlyReportPdf(
 
   autoTable(doc, {
     startY: lastY + 36,
-    head: [
-      [
-        strings.expenses.categoryLabel,
-        strings.common.mmk,
-        'MMK %',
-        strings.common.thb,
-        'THB %',
-      ],
-    ],
+    head: [[strings.expenses.categoryLabel, strings.common.mmk, 'MMK %', strings.common.thb, 'THB %']],
     body: report.categoryBreakdown.map((item) => [
       item.category === 'personal'
         ? strings.categories.personal
@@ -319,8 +314,7 @@ export async function exportMonthlyReportPdf(
       textColor: [255, 255, 255],
     },
     didParseCell: (data) => {
-      const txt = String(data.cell.raw ?? '');
-      data.cell.styles.font = pickFont(txt);
+      data.cell.styles.font = pickFont(String(data.cell.raw ?? ''));
     },
   });
 

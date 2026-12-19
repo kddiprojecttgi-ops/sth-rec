@@ -52,10 +52,6 @@ export function subtractAmounts(a: number, b: number): number {
   return fromMinorUnits(toMinorUnits(a) - toMinorUnits(b));
 }
 
-export function addAmounts(a: number, b: number): number {
-  return fromMinorUnits(toMinorUnits(a) + toMinorUnits(b));
-}
-
 export interface RepaymentBoundsResult {
   allowed: boolean;
   reason?: 'NOT_FOUND' | 'NOT_ADVANCE' | 'ZERO_AMOUNT' | 'EXCEEDS_MMK' | 'EXCEEDS_THB';
@@ -124,16 +120,42 @@ export function validateRepaymentLimits(params: {
   };
 }
 
+const yearMonthFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const dateStringFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getYearMonthFormatter(timezone: string): Intl.DateTimeFormat {
+  let formatter = yearMonthFormatterCache.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+    });
+    yearMonthFormatterCache.set(timezone, formatter);
+  }
+  return formatter;
+}
+
+function getDateStringFormatter(timezone: string): Intl.DateTimeFormat {
+  let formatter = dateStringFormatterCache.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    dateStringFormatterCache.set(timezone, formatter);
+  }
+  return formatter;
+}
+
 /**
  * Format an ISO timestamp into YYYY-MM in the target IANA timezone.
  */
 export function getYearMonthInTimezone(isoDate: string, timezone: string): string {
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-    }).formatToParts(new Date(isoDate));
+    const parts = getYearMonthFormatter(timezone).formatToParts(new Date(isoDate));
     const y = parts.find((p) => p.type === 'year')?.value ?? '1970';
     const m = parts.find((p) => p.type === 'month')?.value ?? '01';
     return `${y}-${m}`;
@@ -144,12 +166,7 @@ export function getYearMonthInTimezone(isoDate: string, timezone: string): strin
 
 export function getDateStringInTimezone(isoDate: string, timezone: string): string {
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(new Date(isoDate));
+    const parts = getDateStringFormatter(timezone).formatToParts(new Date(isoDate));
     const y = parts.find((p) => p.type === 'year')?.value ?? '1970';
     const m = parts.find((p) => p.type === 'month')?.value ?? '01';
     const d = parts.find((p) => p.type === 'day')?.value ?? '01';
@@ -178,6 +195,75 @@ export function getLastNMonths(baseMonth: string, count: number): string[] {
     cursor = getPreviousMonth(cursor);
   }
   return result;
+}
+
+interface MonthlyBucket {
+  incomeMmkMinor: number;
+  incomeThbMinor: number;
+  expenseMmkMinor: number;
+  expenseThbMinor: number;
+  repaymentMmkMinor: number;
+  repaymentThbMinor: number;
+}
+
+function createEmptyBucket(): MonthlyBucket {
+  return {
+    incomeMmkMinor: 0,
+    incomeThbMinor: 0,
+    expenseMmkMinor: 0,
+    expenseThbMinor: 0,
+    repaymentMmkMinor: 0,
+    repaymentThbMinor: 0,
+  };
+}
+
+function buildMonthlySeries(
+  incomes: IncomeRecord[],
+  expenses: ExpenseRecord[],
+  repayments: AdvanceRepaymentRecord[],
+  months: string[],
+  timezone: string
+): MonthlyChartPoint[] {
+  const buckets = new Map<string, MonthlyBucket>();
+  for (const ym of months) {
+    buckets.set(ym, createEmptyBucket());
+  }
+
+  for (const inc of incomes) {
+    const bucket = buckets.get(getYearMonthInTimezone(inc.created_at, timezone));
+    if (bucket) {
+      bucket.incomeMmkMinor += toMinorUnits(inc.amount_mmk);
+      bucket.incomeThbMinor += toMinorUnits(inc.amount_thb);
+    }
+  }
+  for (const exp of expenses) {
+    const bucket = buckets.get(getYearMonthInTimezone(exp.created_at, timezone));
+    if (bucket) {
+      bucket.expenseMmkMinor += toMinorUnits(exp.amount_mmk);
+      bucket.expenseThbMinor += toMinorUnits(exp.amount_thb);
+    }
+  }
+  for (const rep of repayments) {
+    const bucket = buckets.get(getYearMonthInTimezone(rep.created_at, timezone));
+    if (bucket) {
+      bucket.repaymentMmkMinor += toMinorUnits(rep.amount_mmk);
+      bucket.repaymentThbMinor += toMinorUnits(rep.amount_thb);
+    }
+  }
+
+  return months.map((ym) => {
+    const b = buckets.get(ym)!;
+    return {
+      month: ym,
+      label: ym,
+      income_mmk: fromMinorUnits(b.incomeMmkMinor),
+      income_thb: fromMinorUnits(b.incomeThbMinor),
+      expense_mmk: fromMinorUnits(b.expenseMmkMinor),
+      expense_thb: fromMinorUnits(b.expenseThbMinor),
+      repayment_mmk: fromMinorUnits(b.repaymentMmkMinor),
+      repayment_thb: fromMinorUnits(b.repaymentThbMinor),
+    };
+  });
 }
 
 export function computeDashboardSummary(params: {
@@ -214,35 +300,21 @@ export function computeDashboardSummary(params: {
   const outstandingAdvanceMmk = Math.max(0, subtractAmounts(totalAdvancesMmk, totalRepaymentsMmk));
   const outstandingAdvanceThb = Math.max(0, subtractAmounts(totalAdvancesThb, totalRepaymentsThb));
 
-  const monthExpenses = expenses.filter(
-    (e) => getYearMonthInTimezone(e.created_at, timezone) === month
-  );
+  const prevMonth = getPreviousMonth(month);
+  const monthExpenses: ExpenseRecord[] = [];
+  const prevMonthExpenses: ExpenseRecord[] = [];
+  for (const e of expenses) {
+    const ym = getYearMonthInTimezone(e.created_at, timezone);
+    if (ym === month) monthExpenses.push(e);
+    else if (ym === prevMonth) prevMonthExpenses.push(e);
+  }
+
   const monthExpenseMmk = sumAmounts(monthExpenses, (e) => e.amount_mmk);
   const monthExpenseThb = sumAmounts(monthExpenses, (e) => e.amount_thb);
 
   // Monthly 6-month series ending in selected month
   const months = getLastNMonths(month, 6);
-  const monthlySeries: MonthlyChartPoint[] = months.map((ym) => {
-    const mIncomes = incomes.filter((i) => getYearMonthInTimezone(i.created_at, timezone) === ym);
-    const mExpenses = expenses.filter((e) => getYearMonthInTimezone(e.created_at, timezone) === ym);
-    const mReps = repayments.filter((r) => getYearMonthInTimezone(r.created_at, timezone) === ym);
-    return {
-      month: ym,
-      label: ym,
-      income_mmk: sumAmounts(mIncomes, (i) => i.amount_mmk),
-      income_thb: sumAmounts(mIncomes, (i) => i.amount_thb),
-      expense_mmk: sumAmounts(mExpenses, (e) => e.amount_mmk),
-      expense_thb: sumAmounts(mExpenses, (e) => e.amount_thb),
-      repayment_mmk: sumAmounts(mReps, (r) => r.amount_mmk),
-      repayment_thb: sumAmounts(mReps, (r) => r.amount_thb),
-    };
-  });
-
-  // Category breakdown for the selected month
-  const prevMonth = getPreviousMonth(month);
-  const prevMonthExpenses = expenses.filter(
-    (e) => getYearMonthInTimezone(e.created_at, timezone) === prevMonth
-  );
+  const monthlySeries = buildMonthlySeries(incomes, expenses, repayments, months, timezone);
 
   const categories: ExpenseCategory[] = ['personal', 'business', 'advance'];
   const categoryBreakdown: CategoryBreakdownItem[] = categories.map((cat) => {
@@ -359,13 +431,21 @@ export function computeReportSummary(params: {
     const lastDay = new Date(y, m, 0).getDate();
     resolvedEnd = `${month}-${String(lastDay).padStart(2, '0')}`;
 
-    periodIncomes = incomes.filter((i) => getYearMonthInTimezone(i.created_at, timezone) === month);
-    periodExpenses = expenses.filter((e) => getYearMonthInTimezone(e.created_at, timezone) === month);
-    periodRepayments = repayments.filter((r) => getYearMonthInTimezone(r.created_at, timezone) === month);
-
-    prevIncomes = incomes.filter((i) => getYearMonthInTimezone(i.created_at, timezone) === prevMonth);
-    prevExpenses = expenses.filter((e) => getYearMonthInTimezone(e.created_at, timezone) === prevMonth);
-    prevRepayments = repayments.filter((r) => getYearMonthInTimezone(r.created_at, timezone) === prevMonth);
+    for (const i of incomes) {
+      const ym = getYearMonthInTimezone(i.created_at, timezone);
+      if (ym === month) periodIncomes.push(i);
+      else if (ym === prevMonth) prevIncomes.push(i);
+    }
+    for (const e of expenses) {
+      const ym = getYearMonthInTimezone(e.created_at, timezone);
+      if (ym === month) periodExpenses.push(e);
+      else if (ym === prevMonth) prevExpenses.push(e);
+    }
+    for (const r of repayments) {
+      const ym = getYearMonthInTimezone(r.created_at, timezone);
+      if (ym === month) periodRepayments.push(r);
+      else if (ym === prevMonth) prevRepayments.push(r);
+    }
   } else {
     periodLabel = `${resolvedStart} ~ ${resolvedEnd}`;
     periodIncomes = filterByRange(incomes, resolvedStart, resolvedEnd);
@@ -410,21 +490,7 @@ export function computeReportSummary(params: {
   );
 
   const months = getLastNMonths(baseMonthForSeries, 6);
-  const monthlySeries: MonthlyChartPoint[] = months.map((ym) => {
-    const mIncomes = incomes.filter((i) => getYearMonthInTimezone(i.created_at, timezone) === ym);
-    const mExpenses = expenses.filter((e) => getYearMonthInTimezone(e.created_at, timezone) === ym);
-    const mReps = repayments.filter((r) => getYearMonthInTimezone(r.created_at, timezone) === ym);
-    return {
-      month: ym,
-      label: ym,
-      income_mmk: sumAmounts(mIncomes, (i) => i.amount_mmk),
-      income_thb: sumAmounts(mIncomes, (i) => i.amount_thb),
-      expense_mmk: sumAmounts(mExpenses, (e) => e.amount_mmk),
-      expense_thb: sumAmounts(mExpenses, (e) => e.amount_thb),
-      repayment_mmk: sumAmounts(mReps, (r) => r.amount_mmk),
-      repayment_thb: sumAmounts(mReps, (r) => r.amount_thb),
-    };
-  });
+  const monthlySeries = buildMonthlySeries(incomes, expenses, repayments, months, timezone);
 
   const categories: ExpenseCategory[] = ['personal', 'business', 'advance'];
   const categoryBreakdown: CategoryBreakdownItem[] = categories.map((cat) => {

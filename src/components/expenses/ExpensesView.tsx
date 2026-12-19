@@ -219,7 +219,7 @@ export function ExpensesView({ strings, prefs, onSuccess, onError }: ExpensesVie
         sortBy,
         sortDir,
       });
-      exportExpensesExcel(rows, strings, prefs);
+      await exportExpensesExcel(rows, strings, prefs);
       onSuccess(strings.reports.excelSuccess);
     } catch (err) {
       onError(err instanceof Error ? err.message : strings.common.unexpectedError);

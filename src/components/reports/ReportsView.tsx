@@ -78,10 +78,14 @@ export function ReportsView({ strings, prefs, onSuccess, onError }: ReportsViewP
     void loadReport();
   }, [loadReport]);
 
-  const handleExportMonthlyExcel = () => {
+  const handleExportMonthlyExcel = async () => {
     if (!report) return;
-    exportMonthlyReportExcel(report, strings, prefs);
-    onSuccess(strings.reports.excelSuccess);
+    try {
+      await exportMonthlyReportExcel(report, strings, prefs);
+      onSuccess(strings.reports.excelSuccess);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : strings.common.unexpectedError);
+    }
   };
 
   const handleExportPdf = async () => {
@@ -104,13 +108,13 @@ export function ReportsView({ strings, prefs, onSuccess, onError }: ReportsViewP
         : {};
       if (type === 'incomes') {
         const rows = await api.exportIncomes(params);
-        exportIncomesExcel(rows, strings, prefs);
+        await exportIncomesExcel(rows, strings, prefs);
       } else if (type === 'expenses') {
         const rows = await api.exportExpenses(params);
-        exportExpensesExcel(rows, strings, prefs);
+        await exportExpensesExcel(rows, strings, prefs);
       } else {
         const rows = await api.exportRepayments(params);
-        exportRepaymentsExcel(rows, strings, prefs);
+        await exportRepaymentsExcel(rows, strings, prefs);
       }
       onSuccess(strings.reports.excelSuccess);
     } catch (err) {
@@ -273,7 +277,7 @@ export function ReportsView({ strings, prefs, onSuccess, onError }: ReportsViewP
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={handleExportMonthlyExcel}
+            onClick={() => void handleExportMonthlyExcel()}
             disabled={!report}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
           >

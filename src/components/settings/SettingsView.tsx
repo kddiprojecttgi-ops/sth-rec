@@ -159,11 +159,11 @@ export function SettingsView({
   const handleQuickExport = async (kind: 'incomes' | 'expenses' | 'repayments') => {
     try {
       if (kind === 'incomes') {
-        exportIncomesExcel(await api.exportIncomes({}), strings, prefs);
+        await exportIncomesExcel(await api.exportIncomes({}), strings, prefs);
       } else if (kind === 'expenses') {
-        exportExpensesExcel(await api.exportExpenses({}), strings, prefs);
+        await exportExpensesExcel(await api.exportExpenses({}), strings, prefs);
       } else {
-        exportRepaymentsExcel(await api.exportRepayments({}), strings, prefs);
+        await exportRepaymentsExcel(await api.exportRepayments({}), strings, prefs);
       }
       onSuccess(strings.reports.excelSuccess);
     } catch (err) {
