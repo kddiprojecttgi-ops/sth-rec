@@ -180,7 +180,7 @@ export interface AuthStatusResponse {
   envPinActive: boolean;
   pinLength?: number;
   authenticated: boolean;
-  dbMode: 'supabase' | 'local';
+  dbMode?: 'supabase' | 'local';
   expiresAt?: number;
 }
 

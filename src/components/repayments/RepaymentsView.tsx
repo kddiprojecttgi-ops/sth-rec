@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpDown, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { api } from '../../services/api.ts';
 import type {
@@ -10,8 +10,9 @@ import type {
   UserPreferences,
 } from '../../types/index.ts';
 import type { StringsSchema } from '../../strings/index.ts';
-import { formatAmount, formatDateTime } from '../../utils/format.ts';
+import { formatAmount, formatDateTime, parseAmountInput, sanitizeAmountInput } from '../../utils/format.ts';
 import { exportRepaymentsExcel } from '../../utils/export.ts';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue.ts';
 import { Pagination } from '../common/Pagination.tsx';
 import { Modal } from '../common/Modal.tsx';
 
@@ -58,13 +59,17 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
   const [deleting, setDeleting] = useState<AdvanceRepaymentRecord | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
+  const debouncedSearch = useDebouncedValue(search, 250);
+  const reqSeqRef = useRef(0);
+
   const loadAll = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
       const [advList, repList] = await Promise.all([
         api.getAdvances(),
         api.listRepayments({
-          search,
+          search: debouncedSearch,
           currency,
           startDate,
           endDate,
@@ -74,27 +79,26 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
           pageSize,
         }),
       ]);
-      setAdvances(advList);
-      setHistory(repList);
+      if (seq === reqSeqRef.current) {
+        setAdvances(advList);
+        setHistory(repList);
+      }
     } catch (err) {
-      onError(err instanceof Error ? err.message : strings.common.unexpectedError);
+      if (seq === reqSeqRef.current) {
+        onError(err instanceof Error ? err.message : strings.common.unexpectedError);
+      }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [search, currency, startDate, endDate, sortBy, sortDir, page, pageSize, onError, strings.common.unexpectedError]);
+  }, [debouncedSearch, currency, startDate, endDate, sortBy, sortDir, page, pageSize, onError, strings.common.unexpectedError]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
   const selectedAdvance = advances.find((a) => a.id === selectedAdvanceId) ?? null;
-
-  const parseNum = (val: string): { valid: boolean; num: number } => {
-    const trimmed = val.trim();
-    if (!trimmed) return { valid: true, num: 0 };
-    if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return { valid: false, num: 0 };
-    return { valid: true, num: Number(trimmed) };
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,8 +108,8 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
       return;
     }
 
-    const mmkParsed = parseNum(amountMmk);
-    const thbParsed = parseNum(amountThb);
+    const mmkParsed = parseAmountInput(amountMmk);
+    const thbParsed = parseAmountInput(amountThb);
     if (!mmkParsed.valid || !thbParsed.valid) {
       onError(strings.income.validationInvalidNumber);
       return;
@@ -158,8 +162,8 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || savingEdit) return;
-    const mmkParsed = parseNum(editMmk);
-    const thbParsed = parseNum(editThb);
+    const mmkParsed = parseAmountInput(editMmk);
+    const thbParsed = parseAmountInput(editThb);
     if (!mmkParsed.valid || !thbParsed.valid) {
       onError(strings.income.validationInvalidNumber);
       return;
@@ -283,8 +287,8 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
               disabled={!selectedAdvance || selectedAdvance.remaining_mmk <= 0}
               value={amountMmk}
               onChange={(e) => {
-                const v = e.target.value.replace(/[^0-9.]/g, '');
-                if (/^\d*(\.\d{0,2})?$/.test(v)) setAmountMmk(v);
+                const v = sanitizeAmountInput(e.target.value);
+                if (v !== null) setAmountMmk(v);
               }}
               placeholder="0"
               className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tabular-nums text-slate-900 focus:border-slate-900 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
@@ -302,8 +306,8 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
               disabled={!selectedAdvance || selectedAdvance.remaining_thb <= 0}
               value={amountThb}
               onChange={(e) => {
-                const v = e.target.value.replace(/[^0-9.]/g, '');
-                if (/^\d*(\.\d{0,2})?$/.test(v)) setAmountThb(v);
+                const v = sanitizeAmountInput(e.target.value);
+                if (v !== null) setAmountThb(v);
               }}
               placeholder="0.00"
               className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm tabular-nums text-slate-900 focus:border-slate-900 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
@@ -624,8 +628,8 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
                 pattern="[0-9]*\.?[0-9]{0,2}"
                 value={editMmk}
                 onChange={(e) => {
-                  const v = e.target.value.replace(/[^0-9.]/g, '');
-                  if (/^\d*(\.\d{0,2})?$/.test(v)) setEditMmk(v);
+                  const v = sanitizeAmountInput(e.target.value);
+                  if (v !== null) setEditMmk(v);
                 }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-slate-900 focus:outline-none"
               />
@@ -640,8 +644,8 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
                 pattern="[0-9]*\.?[0-9]{0,2}"
                 value={editThb}
                 onChange={(e) => {
-                  const v = e.target.value.replace(/[^0-9.]/g, '');
-                  if (/^\d*(\.\d{0,2})?$/.test(v)) setEditThb(v);
+                  const v = sanitizeAmountInput(e.target.value);
+                  if (v !== null) setEditThb(v);
                 }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-slate-900 focus:outline-none"
               />

@@ -85,6 +85,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_record_id ON public.audit_logs (record
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 BEGIN
   NEW.updated_at = NOW();
@@ -116,6 +117,7 @@ CREATE TRIGGER trg_repayments_updated_at
 CREATE OR REPLACE FUNCTION public.validate_advance_repayment()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 DECLARE
   v_expense public.expenses%ROWTYPE;
@@ -164,6 +166,7 @@ CREATE TRIGGER trg_validate_advance_repayment
 CREATE OR REPLACE FUNCTION public.validate_expense_with_repayments()
 RETURNS TRIGGER
 LANGUAGE plpgsql
+SET search_path = public
 AS $$
 DECLARE
   v_count INTEGER;
@@ -218,6 +221,7 @@ CREATE OR REPLACE FUNCTION public.log_audit_event()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public
 AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
@@ -285,6 +289,7 @@ CREATE OR REPLACE FUNCTION public.restore_ledger_backup(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public
 AS $$
 DECLARE
   v_incomes_added INTEGER := 0;
@@ -351,3 +356,6 @@ BEGIN
   );
 END;
 $$;
+
+REVOKE EXECUTE ON FUNCTION public.restore_ledger_backup(JSONB, JSONB, JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.restore_ledger_backup(JSONB, JSONB, JSONB) TO service_role;

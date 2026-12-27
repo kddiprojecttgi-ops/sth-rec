@@ -1,4 +1,5 @@
 import type { jsPDF as JsPDFType } from 'jspdf';
+import type { Row } from 'write-excel-file/browser';
 import type {
   AdvanceRepaymentRecord,
   ExpenseRecord,
@@ -11,6 +12,25 @@ import { formatAmount, formatDateTime, formatPlainNumber } from './format.ts';
 
 function containsMyanmar(text: string): boolean {
   return /[\u1000-\u109F]/.test(text);
+}
+
+/**
+ * Neutralize spreadsheet formula injection in untrusted text cells
+ * before exporting to Excel/CSV formats.
+ */
+function safeTextCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+function headerRow(labels: string[]): Row {
+  return labels.map((label) => ({
+    value: safeTextCell(label),
+    fontWeight: 'bold' as const,
+  }));
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -68,18 +88,26 @@ export async function exportIncomesExcel(
   strings: StringsSchema,
   prefs: UserPreferences
 ): Promise<void> {
-  const XLSX = await import('xlsx');
-  const sheetRows = rows.map((row, idx) => ({
-    [strings.common.rowNo]: idx + 1,
-    [strings.common.dateTime]: formatDateTime(row.created_at, prefs),
-    [strings.income.amountMmkLabel]: row.amount_mmk,
-    [strings.income.amountThbLabel]: row.amount_thb,
-    [strings.common.note]: row.note,
-  }));
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.json_to_sheet(sheetRows);
-  XLSX.utils.book_append_sheet(wb, ws, 'Incomes');
-  XLSX.writeFile(wb, `incomes_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  const { default: writeXlsxFile } = await import('write-excel-file/browser');
+  const data: Row[] = [
+    headerRow([
+      strings.common.rowNo,
+      strings.common.dateTime,
+      strings.income.amountMmkLabel,
+      strings.income.amountThbLabel,
+      strings.common.note,
+    ]),
+    ...rows.map((row, idx): Row => [
+      { type: Number, value: idx + 1 },
+      { type: String, value: safeTextCell(formatDateTime(row.created_at, prefs)) },
+      { type: Number, value: Number(row.amount_mmk) || 0 },
+      { type: Number, value: Number(row.amount_thb) || 0 },
+      { type: String, value: safeTextCell(row.note) },
+    ]),
+  ];
+  await writeXlsxFile(data, { sheet: 'Incomes' }).toFile(
+    `incomes_${new Date().toISOString().slice(0, 10)}.xlsx`
+  );
 }
 
 export async function exportExpensesExcel(
@@ -87,7 +115,7 @@ export async function exportExpensesExcel(
   strings: StringsSchema,
   prefs: UserPreferences
 ): Promise<void> {
-  const XLSX = await import('xlsx');
+  const { default: writeXlsxFile } = await import('write-excel-file/browser');
   const categoryLabel = (c: ExpenseRecord['category']) =>
     c === 'personal'
       ? strings.categories.personal
@@ -95,19 +123,29 @@ export async function exportExpensesExcel(
         ? strings.categories.business
         : strings.categories.advance;
 
-  const sheetRows = rows.map((row, idx) => ({
-    [strings.common.rowNo]: idx + 1,
-    [strings.common.dateTime]: formatDateTime(row.created_at, prefs),
-    [strings.expenses.categoryLabel]: categoryLabel(row.category),
-    [strings.expenses.descriptionLabel]: row.description,
-    [strings.expenses.amountMmkLabel]: row.amount_mmk,
-    [strings.expenses.amountThbLabel]: row.amount_thb,
-    [strings.common.note]: row.note,
-  }));
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.json_to_sheet(sheetRows);
-  XLSX.utils.book_append_sheet(wb, ws, 'Expenses');
-  XLSX.writeFile(wb, `expenses_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  const data: Row[] = [
+    headerRow([
+      strings.common.rowNo,
+      strings.common.dateTime,
+      strings.expenses.categoryLabel,
+      strings.expenses.descriptionLabel,
+      strings.expenses.amountMmkLabel,
+      strings.expenses.amountThbLabel,
+      strings.common.note,
+    ]),
+    ...rows.map((row, idx): Row => [
+      { type: Number, value: idx + 1 },
+      { type: String, value: safeTextCell(formatDateTime(row.created_at, prefs)) },
+      { type: String, value: safeTextCell(categoryLabel(row.category)) },
+      { type: String, value: safeTextCell(row.description) },
+      { type: Number, value: Number(row.amount_mmk) || 0 },
+      { type: Number, value: Number(row.amount_thb) || 0 },
+      { type: String, value: safeTextCell(row.note) },
+    ]),
+  ];
+  await writeXlsxFile(data, { sheet: 'Expenses' }).toFile(
+    `expenses_${new Date().toISOString().slice(0, 10)}.xlsx`
+  );
 }
 
 export async function exportRepaymentsExcel(
@@ -115,19 +153,28 @@ export async function exportRepaymentsExcel(
   strings: StringsSchema,
   prefs: UserPreferences
 ): Promise<void> {
-  const XLSX = await import('xlsx');
-  const sheetRows = rows.map((row, idx) => ({
-    [strings.common.rowNo]: idx + 1,
-    [strings.common.dateTime]: formatDateTime(row.created_at, prefs),
-    [strings.repayments.advanceItem]: row.expense_description || row.expense_id,
-    [strings.repayments.repayMmkLabel]: row.amount_mmk,
-    [strings.repayments.repayThbLabel]: row.amount_thb,
-    [strings.common.note]: row.note,
-  }));
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.json_to_sheet(sheetRows);
-  XLSX.utils.book_append_sheet(wb, ws, 'Repayments');
-  XLSX.writeFile(wb, `advance_repayments_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  const { default: writeXlsxFile } = await import('write-excel-file/browser');
+  const data: Row[] = [
+    headerRow([
+      strings.common.rowNo,
+      strings.common.dateTime,
+      strings.repayments.advanceItem,
+      strings.repayments.repayMmkLabel,
+      strings.repayments.repayThbLabel,
+      strings.common.note,
+    ]),
+    ...rows.map((row, idx): Row => [
+      { type: Number, value: idx + 1 },
+      { type: String, value: safeTextCell(formatDateTime(row.created_at, prefs)) },
+      { type: String, value: safeTextCell(row.expense_description || row.expense_id) },
+      { type: Number, value: Number(row.amount_mmk) || 0 },
+      { type: Number, value: Number(row.amount_thb) || 0 },
+      { type: String, value: safeTextCell(row.note) },
+    ]),
+  ];
+  await writeXlsxFile(data, { sheet: 'Repayments' }).toFile(
+    `advance_repayments_${new Date().toISOString().slice(0, 10)}.xlsx`
+  );
 }
 
 export async function exportMonthlyReportExcel(
@@ -135,75 +182,91 @@ export async function exportMonthlyReportExcel(
   strings: StringsSchema,
   prefs: UserPreferences
 ): Promise<void> {
-  const XLSX = await import('xlsx');
-  const wb = XLSX.utils.book_new();
-  const generatedStr = formatDateTime(new Date().toISOString(), prefs);
+  const { default: writeXlsxFile } = await import('write-excel-file/browser');
+  const generatedStr = safeTextCell(formatDateTime(new Date().toISOString(), prefs));
+  const categoryName = (cat: string) =>
+    cat === 'personal'
+      ? strings.categories.personal
+      : cat === 'business'
+        ? strings.categories.business
+        : strings.categories.advance;
 
-  const summaryRows = [
-    {
-      Metric: strings.reports.periodLabel,
-      MMK: report.periodLabel,
-      THB: report.periodLabel,
-    },
-    {
-      Metric: strings.reports.generatedOn,
-      MMK: generatedStr,
-      THB: generatedStr,
-    },
-    {
-      Metric: strings.reports.incomeMmk + ' / ' + strings.reports.incomeThb,
-      MMK: report.incomeMmk,
-      THB: report.incomeThb,
-    },
-    {
-      Metric: strings.reports.expenseMmk + ' / ' + strings.reports.expenseThb,
-      MMK: report.expenseMmk,
-      THB: report.expenseThb,
-    },
-    {
-      Metric: strings.reports.repaymentMmk + ' / ' + strings.reports.repaymentThb,
-      MMK: report.repaymentMmk,
-      THB: report.repaymentThb,
-    },
-    {
-      Metric: strings.reports.balanceMovementMmk + ' / ' + strings.reports.balanceMovementThb,
-      MMK: report.balanceMovementMmk,
-      THB: report.balanceMovementThb,
-    },
-    {
-      Metric: strings.reports.outstandingAdvanceMmk + ' / ' + strings.reports.outstandingAdvanceThb,
-      MMK: report.outstandingAdvanceMmk,
-      THB: report.outstandingAdvanceThb,
-    },
+  const summaryData: Row[] = [
+    headerRow(['Metric', 'MMK', 'THB']),
+    [
+      { type: String, value: safeTextCell(strings.reports.periodLabel) },
+      { type: String, value: safeTextCell(report.periodLabel) },
+      { type: String, value: safeTextCell(report.periodLabel) },
+    ],
+    [
+      { type: String, value: safeTextCell(strings.reports.generatedOn) },
+      { type: String, value: generatedStr },
+      { type: String, value: generatedStr },
+    ],
+    [
+      { type: String, value: safeTextCell(`${strings.reports.incomeMmk} / ${strings.reports.incomeThb}`) },
+      { type: Number, value: Number(report.incomeMmk) || 0 },
+      { type: Number, value: Number(report.incomeThb) || 0 },
+    ],
+    [
+      { type: String, value: safeTextCell(`${strings.reports.expenseMmk} / ${strings.reports.expenseThb}`) },
+      { type: Number, value: Number(report.expenseMmk) || 0 },
+      { type: Number, value: Number(report.expenseThb) || 0 },
+    ],
+    [
+      { type: String, value: safeTextCell(`${strings.reports.repaymentMmk} / ${strings.reports.repaymentThb}`) },
+      { type: Number, value: Number(report.repaymentMmk) || 0 },
+      { type: Number, value: Number(report.repaymentThb) || 0 },
+    ],
+    [
+      { type: String, value: safeTextCell(`${strings.reports.balanceMovementMmk} / ${strings.reports.balanceMovementThb}`) },
+      { type: Number, value: Number(report.balanceMovementMmk) || 0 },
+      { type: Number, value: Number(report.balanceMovementThb) || 0 },
+    ],
+    [
+      { type: String, value: safeTextCell(`${strings.reports.outstandingAdvanceMmk} / ${strings.reports.outstandingAdvanceThb}`) },
+      { type: Number, value: Number(report.outstandingAdvanceMmk) || 0 },
+      { type: Number, value: Number(report.outstandingAdvanceThb) || 0 },
+    ],
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Summary');
 
-  const categoryRows = report.categoryBreakdown.map((item) => ({
-    Category:
-      item.category === 'personal'
-        ? strings.categories.personal
-        : item.category === 'business'
-          ? strings.categories.business
-          : strings.categories.advance,
-    MMK: item.amount_mmk,
-    'MMK %': item.percent_mmk,
-    THB: item.amount_thb,
-    'THB %': item.percent_thb,
-  }));
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(categoryRows), 'Categories');
+  const categoryData: Row[] = [
+    headerRow(['Category', 'MMK', 'MMK %', 'THB', 'THB %']),
+    ...report.categoryBreakdown.map((item): Row => [
+      { type: String, value: safeTextCell(categoryName(item.category)) },
+      { type: Number, value: Number(item.amount_mmk) || 0 },
+      { type: Number, value: Number(item.percent_mmk) || 0 },
+      { type: Number, value: Number(item.amount_thb) || 0 },
+      { type: Number, value: Number(item.percent_thb) || 0 },
+    ]),
+  ];
 
-  const trendRows = report.monthlySeries.map((p) => ({
-    Month: p.month,
-    'Income (MMK)': p.income_mmk,
-    'Expense (MMK)': p.expense_mmk,
-    'Repayment (MMK)': p.repayment_mmk,
-    'Income (THB)': p.income_thb,
-    'Expense (THB)': p.expense_thb,
-    'Repayment (THB)': p.repayment_thb,
-  }));
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(trendRows), 'MonthlyTrend');
+  const trendData: Row[] = [
+    headerRow([
+      'Month',
+      'Income (MMK)',
+      'Expense (MMK)',
+      'Repayment (MMK)',
+      'Income (THB)',
+      'Expense (THB)',
+      'Repayment (THB)',
+    ]),
+    ...report.monthlySeries.map((p): Row => [
+      { type: String, value: safeTextCell(p.month) },
+      { type: Number, value: Number(p.income_mmk) || 0 },
+      { type: Number, value: Number(p.expense_mmk) || 0 },
+      { type: Number, value: Number(p.repayment_mmk) || 0 },
+      { type: Number, value: Number(p.income_thb) || 0 },
+      { type: Number, value: Number(p.expense_thb) || 0 },
+      { type: Number, value: Number(p.repayment_thb) || 0 },
+    ]),
+  ];
 
-  XLSX.writeFile(wb, `financial_report_${report.startDate}_to_${report.endDate}.xlsx`);
+  await writeXlsxFile([
+    { sheet: 'Summary', data: summaryData },
+    { sheet: 'Categories', data: categoryData },
+    { sheet: 'MonthlyTrend', data: trendData },
+  ]).toFile(`financial_report_${report.startDate}_to_${report.endDate}.xlsx`);
 }
 
 export async function exportMonthlyReportPdf(

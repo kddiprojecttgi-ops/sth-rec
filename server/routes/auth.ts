@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db } from '../services/db.ts';
+import { db, type AppSecurityRow } from '../services/db.ts';
 import {
   checkPinRateLimit,
   clearPinFailures,
@@ -15,10 +15,8 @@ import { requireAuth } from '../middleware/auth.ts';
 
 export const authRouter = Router();
 
-function getClientKey(req: { ip?: string; headers: Record<string, string | string[] | undefined> }): string {
-  const fwd = req.headers['x-forwarded-for'];
-  const firstFwd = Array.isArray(fwd) ? fwd[0] : fwd?.split(',')[0]?.trim();
-  return firstFwd || req.ip || 'unknown';
+function getClientKey(req: { ip?: string }): string {
+  return req.ip || 'unknown';
 }
 
 function getEnvPin(): string | null {
@@ -51,7 +49,7 @@ authRouter.get('/status', async (req, res, next) => {
       pinLength,
       envPinActive: Boolean(envPin),
       authenticated,
-      dbMode: db.dbMode,
+      ...(authenticated ? { dbMode: db.dbMode } : {}),
       expiresAt,
       language: security.preferences.language,
     });
@@ -115,7 +113,7 @@ authRouter.post('/verify', async (req, res, next) => {
       return;
     }
 
-    const security = await db.getAppSecurity();
+    const security = await db.getAppSecurity(true);
     const envPin = getEnvPin();
 
     let valid = false;
@@ -193,7 +191,7 @@ authRouter.post('/change-pin', requireAuth, async (req, res, next) => {
       return;
     }
 
-    const security = await db.getAppSecurity();
+    const security = (res.locals.appSecurity as AppSecurityRow | undefined) ?? (await db.getAppSecurity(true));
     if (!security.pin_hash || !security.pin_salt) {
       res.status(400).json({ error: 'PIN not configured.', code: 'PIN_NOT_CONFIGURED' });
       return;

@@ -88,10 +88,13 @@ export function verifySessionToken(token: string, expectedVersion: number): Sess
       return null;
     }
 
-    const payload = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')) as SessionPayload;
+    const parsed: unknown = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8'));
+    if (!parsed || typeof parsed !== 'object') return null;
+    const payload = parsed as SessionPayload;
     if (payload.sub !== 'owner') return null;
-    if (typeof payload.exp !== 'number' || Date.now() > payload.exp) return null;
-    if (payload.ver !== expectedVersion) return null;
+    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || Date.now() > payload.exp) return null;
+    if (typeof payload.ver !== 'number' || !Number.isInteger(payload.ver) || payload.ver !== expectedVersion) return null;
+    if (typeof payload.jti !== 'string' || !payload.jti) return null;
     return payload;
   } catch {
     return null;
@@ -108,7 +111,21 @@ interface AttemptWindow {
 const MAX_ATTEMPTS = 5;
 const WINDOW_MS = 15 * 60 * 1000;
 const LOCKOUT_MS = 15 * 60 * 1000;
+const MAX_TRACKED_IPS = 5000;
 const attemptsByIp = new Map<string, AttemptWindow>();
+
+function pruneRateLimitEntries(now: number): void {
+  if (attemptsByIp.size < MAX_TRACKED_IPS) return;
+  for (const [key, val] of attemptsByIp) {
+    if (val.lockedUntil <= now && now - val.firstAttemptAt > WINDOW_MS) {
+      attemptsByIp.delete(key);
+    }
+  }
+  if (attemptsByIp.size >= MAX_TRACKED_IPS) {
+    const oldestKey = attemptsByIp.keys().next().value;
+    if (oldestKey !== undefined) attemptsByIp.delete(oldestKey);
+  }
+}
 
 export function checkPinRateLimit(clientKey: string): { allowed: boolean; retryAfterSeconds: number } {
   const now = Date.now();
@@ -132,6 +149,7 @@ export function checkPinRateLimit(clientKey: string): { allowed: boolean; retryA
 
 export function recordPinFailure(clientKey: string): { locked: boolean; remainingAttempts: number; retryAfterSeconds: number } {
   const now = Date.now();
+  pruneRateLimitEntries(now);
   let record = attemptsByIp.get(clientKey);
   if (!record || now - record.firstAttemptAt > WINDOW_MS) {
     record = { failures: 1, firstAttemptAt: now, lockedUntil: 0 };
@@ -172,4 +190,26 @@ export function isUuid(value: unknown): value is string {
 export function sanitizeText(value: unknown, maxLength = 500): string {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, maxLength);
+}
+
+export function isValidIsoDate(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+const VALID_TZ_CACHE = new Map<string, boolean>();
+export function isValidTimezone(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 64) return false;
+  const cached = VALID_TZ_CACHE.get(value);
+  if (cached !== undefined) return cached;
+  let valid = false;
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone: value });
+    valid = true;
+  } catch {
+    valid = false;
+  }
+  if (VALID_TZ_CACHE.size < 200) {
+    VALID_TZ_CACHE.set(value, valid);
+  }
+  return valid;
 }

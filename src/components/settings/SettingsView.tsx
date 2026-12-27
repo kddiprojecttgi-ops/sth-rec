@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Database, Download, KeyRound, ShieldCheck, Upload } from 'lucide-react';
-import { api, setAuthToken } from '../../services/api.ts';
+import { api } from '../../services/api.ts';
 import type { BackupPayload, LanguageCode, UserPreferences } from '../../types/index.ts';
 import type { StringsSchema } from '../../strings/index.ts';
 import { exportExpensesExcel, exportIncomesExcel, exportRepaymentsExcel } from '../../utils/export.ts';
@@ -47,7 +47,9 @@ export function SettingsView({
     if (savingPrefs) return;
     setSavingPrefs(true);
     try {
-      const res = await api.updateSettings(formPrefs);
+      const { pinLength: _omitPinLength, ...payload } = formPrefs;
+      void _omitPinLength;
+      const res = await api.updateSettings(payload);
       onPreferencesUpdated(res.preferences);
       onSuccess(strings.settings.preferencesSaved);
     } catch (err) {
@@ -82,7 +84,6 @@ export function SettingsView({
     setChangingPin(true);
     try {
       const res = await api.changePin(currentPin, newPin, confirmPin);
-      setAuthToken(res.token);
       onTokenUpdated(res.token, res.expiresAt);
       setCurrentPin('');
       setNewPin('');
@@ -117,9 +118,16 @@ export function SettingsView({
     }
   };
 
+  const MAX_BACKUP_FILE_BYTES = 10 * 1024 * 1024;
+
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > MAX_BACKUP_FILE_BYTES) {
+      onError(strings.common.unexpectedError);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as BackupPayload;

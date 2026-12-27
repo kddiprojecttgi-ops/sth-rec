@@ -25,6 +25,25 @@ import {
   toMinorUnits,
   validateRepaymentLimits,
 } from './money.ts';
+import { isUuid, isValidTimezone, sanitizeText } from './security.ts';
+
+const SECURITY_CACHE_TTL_MS = 3000;
+const MAX_EXPORT_ROWS = 50000;
+const MAX_RESTORE_ROWS = 50000;
+const MAX_AMOUNT = 99999999999999;
+
+function parseSafeTimestamp(raw: unknown, fallback: string): string {
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  }
+  return fallback;
+}
+
+function isValidRestoreAmount(raw: unknown): boolean {
+  const num = typeof raw === 'string' ? Number(raw.replace(/,/g, '').trim()) : Number(raw ?? 0);
+  return Number.isFinite(num) && num >= 0 && num <= MAX_AMOUNT;
+}
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   language: 'my',
@@ -55,6 +74,7 @@ export interface ListQueryOptions {
   action?: 'INSERT' | 'UPDATE' | 'DELETE' | 'all';
   page?: number;
   pageSize?: number;
+  isExport?: boolean;
   timezone?: string;
 }
 
@@ -72,6 +92,7 @@ class LedgerDatabaseService {
   private supabase: SupabaseClient | null = null;
   private sqlite: DatabaseType.Database | null = null;
   private initError: string | null = null;
+  private securityCache: { row: AppSecurityRow; expiresAt: number } | null = null;
   readonly dbMode: 'supabase' | 'local';
 
   constructor() {
@@ -236,7 +257,7 @@ class LedgerDatabaseService {
       language: parsed.language === 'en' ? 'en' : 'my',
       decimalMode: parsed.decimalMode === 'always' || parsed.decimalMode === 'whole' ? parsed.decimalMode : 'auto',
       showCurrencySymbol: typeof parsed.showCurrencySymbol === 'boolean' ? parsed.showCurrencySymbol : true,
-      timezone: typeof parsed.timezone === 'string' && parsed.timezone ? parsed.timezone : 'Asia/Yangon',
+      timezone: isValidTimezone(parsed.timezone) ? parsed.timezone : 'Asia/Yangon',
       timeFormat: parsed.timeFormat === '12h' ? '12h' : '24h',
       defaultPageSize: parsed.defaultPageSize === 50 || parsed.defaultPageSize === 100 ? parsed.defaultPageSize : 20,
       autoLockMinutes:
@@ -247,8 +268,17 @@ class LedgerDatabaseService {
     };
   }
 
-  async getAppSecurity(): Promise<AppSecurityRow> {
+  private invalidateSecurityCache(): void {
+    this.securityCache = null;
+  }
+
+  async getAppSecurity(bypassCache = false): Promise<AppSecurityRow> {
     this.ensureReady();
+    if (!bypassCache && this.securityCache && Date.now() < this.securityCache.expiresAt) {
+      return this.securityCache.row;
+    }
+
+    let result: AppSecurityRow;
     if (this.supabase) {
       const { data, error } = await this.supabase
         .from('app_settings')
@@ -263,21 +293,25 @@ class LedgerDatabaseService {
             .select('pin_hash, pin_salt, token_version, preferences')
             .single();
           if (insErr) throw new DomainError(insErr.message, 500, 'DB_ERROR');
-          return {
+          result = {
             pin_hash: inserted.pin_hash,
             pin_salt: inserted.pin_salt,
             token_version: inserted.token_version,
             preferences: this.normalizePreferences(inserted.preferences),
           };
+          this.securityCache = { row: result, expiresAt: Date.now() + SECURITY_CACHE_TTL_MS };
+          return result;
         }
         throw new DomainError(error.message, 500, 'DB_ERROR');
       }
-      return {
+      result = {
         pin_hash: data.pin_hash,
         pin_salt: data.pin_salt,
         token_version: data.token_version,
         preferences: this.normalizePreferences(data.preferences),
       };
+      this.securityCache = { row: result, expiresAt: Date.now() + SECURITY_CACHE_TTL_MS };
+      return result;
     }
 
     const row = this.sqlite!.prepare('SELECT pin_hash, pin_salt, token_version, preferences FROM app_settings WHERE id = 1').get() as {
@@ -286,30 +320,37 @@ class LedgerDatabaseService {
       token_version: number;
       preferences: string;
     };
-    return {
+    result = {
       pin_hash: row.pin_hash,
       pin_salt: row.pin_salt,
       token_version: row.token_version,
       preferences: this.normalizePreferences(row.preferences),
     };
+    this.securityCache = { row: result, expiresAt: Date.now() + SECURITY_CACHE_TTL_MS };
+    return result;
   }
 
   async setInitialPinIfUnset(pinHash: string, pinSalt: string, pinLength?: number): Promise<number> {
     this.ensureReady();
-    const current = await this.getAppSecurity();
+    const current = await this.getAppSecurity(true);
     if (current.pin_hash) {
       throw new DomainError('PIN is already configured.', 409, 'PIN_ALREADY_SET');
     }
     const nextVer = current.token_version + 1;
     const nextPrefs = pinLength ? { ...current.preferences, pinLength } : current.preferences;
     if (this.supabase) {
-      const { error } = await this.supabase
+      const { data, error } = await this.supabase
         .from('app_settings')
         .update({ pin_hash: pinHash, pin_salt: pinSalt, token_version: nextVer, preferences: nextPrefs })
         .eq('id', 1)
-        .is('pin_hash', null);
+        .is('pin_hash', null)
+        .select('token_version');
       if (error) throw new DomainError(error.message, 500, 'DB_ERROR');
-      return nextVer;
+      if (!data || data.length === 0) {
+        throw new DomainError('PIN is already configured.', 409, 'PIN_ALREADY_SET');
+      }
+      this.invalidateSecurityCache();
+      return data[0].token_version;
     }
 
     const tx = this.sqlite!.transaction(() => {
@@ -325,11 +366,13 @@ class LedgerDatabaseService {
         .run(pinHash, pinSalt, nextVer, JSON.stringify(nextPrefs), new Date().toISOString());
       return nextVer;
     });
-    return tx();
+    const resultVer = tx();
+    this.invalidateSecurityCache();
+    return resultVer;
   }
 
   async updatePinAndBumpVersion(pinHash: string, pinSalt: string, pinLength?: number): Promise<number> {
-    const current = await this.getAppSecurity();
+    const current = await this.getAppSecurity(true);
     const nextVer = current.token_version + 1;
     const nextPrefs = pinLength ? { ...current.preferences, pinLength } : current.preferences;
     if (this.supabase) {
@@ -338,40 +381,46 @@ class LedgerDatabaseService {
         .update({ pin_hash: pinHash, pin_salt: pinSalt, token_version: nextVer, preferences: nextPrefs })
         .eq('id', 1);
       if (error) throw new DomainError(error.message, 500, 'DB_ERROR');
+      this.invalidateSecurityCache();
       return nextVer;
     }
 
     this.sqlite!
       .prepare('UPDATE app_settings SET pin_hash = ?, pin_salt = ?, token_version = ?, preferences = ?, updated_at = ? WHERE id = 1')
       .run(pinHash, pinSalt, nextVer, JSON.stringify(nextPrefs), new Date().toISOString());
+    this.invalidateSecurityCache();
     return nextVer;
   }
 
   async bumpTokenVersion(): Promise<number> {
-    const current = await this.getAppSecurity();
+    const current = await this.getAppSecurity(true);
     const nextVer = current.token_version + 1;
     if (this.supabase) {
       const { error } = await this.supabase.from('app_settings').update({ token_version: nextVer }).eq('id', 1);
       if (error) throw new DomainError(error.message, 500, 'DB_ERROR');
+      this.invalidateSecurityCache();
       return nextVer;
     }
     this.sqlite!
       .prepare('UPDATE app_settings SET token_version = ?, updated_at = ? WHERE id = 1')
       .run(nextVer, new Date().toISOString());
+    this.invalidateSecurityCache();
     return nextVer;
   }
 
   async updatePreferences(partial: Partial<UserPreferences>): Promise<UserPreferences> {
-    const current = await this.getAppSecurity();
+    const current = await this.getAppSecurity(true);
     const merged = this.normalizePreferences({ ...current.preferences, ...partial });
     if (this.supabase) {
       const { error } = await this.supabase.from('app_settings').update({ preferences: merged }).eq('id', 1);
       if (error) throw new DomainError(error.message, 500, 'DB_ERROR');
+      this.invalidateSecurityCache();
       return merged;
     }
     this.sqlite!
       .prepare('UPDATE app_settings SET preferences = ?, updated_at = ? WHERE id = 1')
       .run(JSON.stringify(merged), new Date().toISOString());
+    this.invalidateSecurityCache();
     return merged;
   }
 
@@ -453,15 +502,45 @@ class LedgerDatabaseService {
   // Paginated, filtered, sorted queries
   async listIncomes(opts: ListQueryOptions): Promise<PaginatedResponse<IncomeRecord>> {
     const timezone = opts.timezone || 'Asia/Yangon';
-    const all = await this.getAllIncomes();
     const searchLower = (opts.search ?? '').trim().toLowerCase();
+    const sortDir = opts.sortDir === 'asc' ? 1 : -1;
+    const sortBy = opts.sortBy ?? 'created_at';
+    const isExport = Boolean(opts.isExport);
+
+    // Fast path: push filter, sort, and pagination directly to Supabase when no JS-only filters are set
+    if (this.supabase && !isExport && !searchLower && !opts.startDate && !opts.endDate) {
+      const pageSize = Math.max(1, Math.min(100, Number(opts.pageSize) || 20));
+      const reqPage = Math.max(1, Number(opts.page) || 1);
+      const col =
+        sortBy === 'amount_mmk' || sortBy === 'amount_thb' || sortBy === 'note' ? sortBy : 'created_at';
+      let query = this.supabase.from('incomes').select('*', { count: 'exact' });
+      if (opts.currency === 'MMK') query = query.gt('amount_mmk', 0);
+      if (opts.currency === 'THB') query = query.gt('amount_thb', 0);
+      const from = (reqPage - 1) * pageSize;
+      const { data, error, count } = await query
+        .order(col, { ascending: sortDir === 1 })
+        .range(from, from + pageSize - 1);
+      if (error) throw new DomainError(error.message, 500, 'DB_ERROR');
+      const total = count ?? 0;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const items = (data ?? []).map((r) => ({
+        ...r,
+        amount_mmk: Number(r.amount_mmk),
+        amount_thb: Number(r.amount_thb),
+      }));
+      return { items, total, page: Math.min(reqPage, totalPages), pageSize, totalPages };
+    }
+
+    const all = await this.getAllIncomes();
 
     let filtered = all.filter((row) => {
       if (opts.currency === 'MMK' && row.amount_mmk <= 0) return false;
       if (opts.currency === 'THB' && row.amount_thb <= 0) return false;
-      const d = getDateStringInTimezone(row.created_at, timezone);
-      if (opts.startDate && d < opts.startDate) return false;
-      if (opts.endDate && d > opts.endDate) return false;
+      if (opts.startDate || opts.endDate) {
+        const d = getDateStringInTimezone(row.created_at, timezone);
+        if (opts.startDate && d < opts.startDate) return false;
+        if (opts.endDate && d > opts.endDate) return false;
+      }
       if (searchLower) {
         const hay = `${row.note} ${row.amount_mmk} ${row.amount_thb} ${row.created_at}`.toLowerCase();
         if (!hay.includes(searchLower)) return false;
@@ -469,14 +548,17 @@ class LedgerDatabaseService {
       return true;
     });
 
-    const sortDir = opts.sortDir === 'asc' ? 1 : -1;
-    const sortBy = opts.sortBy ?? 'created_at';
     filtered = filtered.sort((a, b) => {
       if (sortBy === 'amount_mmk') return (a.amount_mmk - b.amount_mmk) * sortDir;
       if (sortBy === 'amount_thb') return (a.amount_thb - b.amount_thb) * sortDir;
       if (sortBy === 'note') return a.note.localeCompare(b.note) * sortDir;
       return (new Date(a.created_at).getTime() - new Date(b.created_at).getTime()) * sortDir;
     });
+
+    if (isExport) {
+      const items = filtered.slice(0, MAX_EXPORT_ROWS);
+      return { items, total: filtered.length, page: 1, pageSize: items.length || 1, totalPages: 1 };
+    }
 
     const pageSize = Math.max(1, Math.min(100, Number(opts.pageSize) || 20));
     const total = filtered.length;
@@ -555,16 +637,52 @@ class LedgerDatabaseService {
 
   async listExpenses(opts: ListQueryOptions): Promise<PaginatedResponse<ExpenseRecord>> {
     const timezone = opts.timezone || 'Asia/Yangon';
-    const all = await this.getAllExpenses();
     const searchLower = (opts.search ?? '').trim().toLowerCase();
+    const sortDir = opts.sortDir === 'asc' ? 1 : -1;
+    const sortBy = opts.sortBy ?? 'created_at';
+    const isExport = Boolean(opts.isExport);
+
+    if (this.supabase && !isExport && !searchLower && !opts.startDate && !opts.endDate) {
+      const pageSize = Math.max(1, Math.min(100, Number(opts.pageSize) || 20));
+      const reqPage = Math.max(1, Number(opts.page) || 1);
+      const col =
+        sortBy === 'category' ||
+        sortBy === 'description' ||
+        sortBy === 'amount_mmk' ||
+        sortBy === 'amount_thb' ||
+        sortBy === 'note'
+          ? sortBy
+          : 'created_at';
+      let query = this.supabase.from('expenses').select('*', { count: 'exact' });
+      if (opts.category && opts.category !== 'all') query = query.eq('category', opts.category);
+      if (opts.currency === 'MMK') query = query.gt('amount_mmk', 0);
+      if (opts.currency === 'THB') query = query.gt('amount_thb', 0);
+      const from = (reqPage - 1) * pageSize;
+      const { data, error, count } = await query
+        .order(col, { ascending: sortDir === 1 })
+        .range(from, from + pageSize - 1);
+      if (error) throw new DomainError(error.message, 500, 'DB_ERROR');
+      const total = count ?? 0;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const items = (data ?? []).map((r) => ({
+        ...r,
+        amount_mmk: Number(r.amount_mmk),
+        amount_thb: Number(r.amount_thb),
+      }));
+      return { items, total, page: Math.min(reqPage, totalPages), pageSize, totalPages };
+    }
+
+    const all = await this.getAllExpenses();
 
     let filtered = all.filter((row) => {
       if (opts.category && opts.category !== 'all' && row.category !== opts.category) return false;
       if (opts.currency === 'MMK' && row.amount_mmk <= 0) return false;
       if (opts.currency === 'THB' && row.amount_thb <= 0) return false;
-      const d = getDateStringInTimezone(row.created_at, timezone);
-      if (opts.startDate && d < opts.startDate) return false;
-      if (opts.endDate && d > opts.endDate) return false;
+      if (opts.startDate || opts.endDate) {
+        const d = getDateStringInTimezone(row.created_at, timezone);
+        if (opts.startDate && d < opts.startDate) return false;
+        if (opts.endDate && d > opts.endDate) return false;
+      }
       if (searchLower) {
         const hay = `${row.category} ${row.description} ${row.note} ${row.amount_mmk} ${row.amount_thb}`.toLowerCase();
         if (!hay.includes(searchLower)) return false;
@@ -572,8 +690,6 @@ class LedgerDatabaseService {
       return true;
     });
 
-    const sortDir = opts.sortDir === 'asc' ? 1 : -1;
-    const sortBy = opts.sortBy ?? 'created_at';
     filtered = filtered.sort((a, b) => {
       if (sortBy === 'category') return a.category.localeCompare(b.category) * sortDir;
       if (sortBy === 'description') return a.description.localeCompare(b.description) * sortDir;
@@ -582,6 +698,11 @@ class LedgerDatabaseService {
       if (sortBy === 'note') return a.note.localeCompare(b.note) * sortDir;
       return (new Date(a.created_at).getTime() - new Date(b.created_at).getTime()) * sortDir;
     });
+
+    if (isExport) {
+      const items = filtered.slice(0, MAX_EXPORT_ROWS);
+      return { items, total: filtered.length, page: 1, pageSize: items.length || 1, totalPages: 1 };
+    }
 
     const pageSize = Math.max(1, Math.min(100, Number(opts.pageSize) || 20));
     const total = filtered.length;
@@ -759,12 +880,36 @@ class LedgerDatabaseService {
     tx();
   }
 
+  private async getAdvanceExpenseMeta(): Promise<Array<Pick<ExpenseRecord, 'id' | 'description' | 'created_at' | 'updated_at' | 'amount_mmk' | 'amount_thb' | 'note'>>> {
+    if (this.supabase) {
+      const { data, error } = await this.supabase
+        .from('expenses')
+        .select('id, description, note, amount_mmk, amount_thb, created_at, updated_at')
+        .eq('category', 'advance')
+        .order('created_at', { ascending: false });
+      if (error) throw new DomainError(error.message, 500, 'DB_ERROR');
+      return (data ?? []).map((r) => ({
+        ...r,
+        amount_mmk: Number(r.amount_mmk),
+        amount_thb: Number(r.amount_thb),
+      }));
+    }
+    return this.sqlite!
+      .prepare("SELECT id, description, note, amount_mmk, amount_thb, created_at, updated_at FROM expenses WHERE category = 'advance' ORDER BY created_at DESC")
+      .all() as Array<Pick<ExpenseRecord, 'id' | 'description' | 'created_at' | 'updated_at' | 'amount_mmk' | 'amount_thb' | 'note'>>;
+  }
+
   async getAdvancesSummary(): Promise<AdvanceSummaryItem[]> {
-    const [expenses, repayments] = await Promise.all([this.getAllExpenses(), this.getAllRepayments()]);
-    const advances = expenses.filter((e) => e.category === 'advance');
+    const [advances, repayments] = await Promise.all([this.getAdvanceExpenseMeta(), this.getAllRepayments()]);
+    const repaymentsByExpense = new Map<string, AdvanceRepaymentRecord[]>();
+    for (const r of repayments) {
+      const list = repaymentsByExpense.get(r.expense_id);
+      if (list) list.push(r);
+      else repaymentsByExpense.set(r.expense_id, [r]);
+    }
 
     return advances.map((adv) => {
-      const linked = repayments.filter((r) => r.expense_id === adv.id);
+      const linked = repaymentsByExpense.get(adv.id) ?? [];
       const repaidMmk = sumAmounts(linked, (r) => r.amount_mmk);
       const repaidThb = sumAmounts(linked, (r) => r.amount_thb);
       const remainingMmk = Math.max(0, subtractAmounts(adv.amount_mmk, repaidMmk));
@@ -797,8 +942,9 @@ class LedgerDatabaseService {
 
   async listRepayments(opts: ListQueryOptions): Promise<PaginatedResponse<AdvanceRepaymentRecord>> {
     const timezone = opts.timezone || 'Asia/Yangon';
-    const [repayments, expenses] = await Promise.all([this.getAllRepayments(), this.getAllExpenses()]);
-    const expMap = new Map(expenses.map((e) => [e.id, e]));
+    const isExport = Boolean(opts.isExport);
+    const [repayments, advances] = await Promise.all([this.getAllRepayments(), this.getAdvanceExpenseMeta()]);
+    const expMap = new Map(advances.map((e) => [e.id, e]));
     const searchLower = (opts.search ?? '').trim().toLowerCase();
 
     let enriched = repayments.map((r) => {
@@ -813,9 +959,11 @@ class LedgerDatabaseService {
     enriched = enriched.filter((row) => {
       if (opts.currency === 'MMK' && row.amount_mmk <= 0) return false;
       if (opts.currency === 'THB' && row.amount_thb <= 0) return false;
-      const d = getDateStringInTimezone(row.created_at, timezone);
-      if (opts.startDate && d < opts.startDate) return false;
-      if (opts.endDate && d > opts.endDate) return false;
+      if (opts.startDate || opts.endDate) {
+        const d = getDateStringInTimezone(row.created_at, timezone);
+        if (opts.startDate && d < opts.startDate) return false;
+        if (opts.endDate && d > opts.endDate) return false;
+      }
       if (searchLower) {
         const hay = `${row.expense_description} ${row.note} ${row.amount_mmk} ${row.amount_thb}`.toLowerCase();
         if (!hay.includes(searchLower)) return false;
@@ -833,6 +981,11 @@ class LedgerDatabaseService {
       }
       return (new Date(a.created_at).getTime() - new Date(b.created_at).getTime()) * sortDir;
     });
+
+    if (isExport) {
+      const items = enriched.slice(0, MAX_EXPORT_ROWS);
+      return { items, total: enriched.length, page: 1, pageSize: items.length || 1, totalPages: 1 };
+    }
 
     const pageSize = Math.max(1, Math.min(100, Number(opts.pageSize) || 20));
     const total = enriched.length;
@@ -1093,36 +1246,91 @@ class LedgerDatabaseService {
       throw new DomainError('Invalid backup file format.', 400, 'INVALID_BACKUP');
     }
 
-    // Validate all records before attempting restore
+    const totalAttempted =
+      payload.data.incomes.length + payload.data.expenses.length + payload.data.advance_repayments.length;
+    if (totalAttempted > MAX_RESTORE_ROWS) {
+      throw new DomainError('Backup file exceeds maximum allowed record count.', 400, 'BACKUP_TOO_LARGE');
+    }
+
+    const nowIso = new Date().toISOString();
+    const sanitizedIncomes: IncomeRecord[] = [];
     for (const inc of payload.data.incomes) {
-      if (!inc.id || (toMinorUnits(inc.amount_mmk) <= 0 && toMinorUnits(inc.amount_thb) <= 0)) {
+      if (
+        !inc ||
+        !isUuid(inc.id) ||
+        !isValidRestoreAmount(inc.amount_mmk) ||
+        !isValidRestoreAmount(inc.amount_thb) ||
+        (toMinorUnits(inc.amount_mmk) <= 0 && toMinorUnits(inc.amount_thb) <= 0)
+      ) {
         throw new DomainError('Backup contains invalid income record.', 400, 'INVALID_BACKUP_INCOME');
       }
+      const createdAt = parseSafeTimestamp(inc.created_at, nowIso);
+      sanitizedIncomes.push({
+        id: inc.id,
+        amount_mmk: fromMinorUnits(toMinorUnits(inc.amount_mmk)),
+        amount_thb: fromMinorUnits(toMinorUnits(inc.amount_thb)),
+        note: sanitizeText(inc.note, 500),
+        created_at: createdAt,
+        updated_at: parseSafeTimestamp(inc.updated_at, createdAt),
+      });
     }
+
+    const sanitizedExpenses: ExpenseRecord[] = [];
     for (const exp of payload.data.expenses) {
+      const description = sanitizeText(exp?.description, 300);
       if (
-        !exp.id ||
+        !exp ||
+        !isUuid(exp.id) ||
         !['personal', 'business', 'advance'].includes(exp.category) ||
-        !String(exp.description ?? '').trim() ||
+        !description ||
+        !isValidRestoreAmount(exp.amount_mmk) ||
+        !isValidRestoreAmount(exp.amount_thb) ||
         (toMinorUnits(exp.amount_mmk) <= 0 && toMinorUnits(exp.amount_thb) <= 0)
       ) {
         throw new DomainError('Backup contains invalid expense record.', 400, 'INVALID_BACKUP_EXPENSE');
       }
-    }
-    for (const rep of payload.data.advance_repayments) {
-      if (!rep.id || !rep.expense_id || (toMinorUnits(rep.amount_mmk) <= 0 && toMinorUnits(rep.amount_thb) <= 0)) {
-        throw new DomainError('Backup contains invalid repayment record.', 400, 'INVALID_BACKUP_REPAYMENT');
-      }
+      const createdAt = parseSafeTimestamp(exp.created_at, nowIso);
+      sanitizedExpenses.push({
+        id: exp.id,
+        category: exp.category,
+        description,
+        amount_mmk: fromMinorUnits(toMinorUnits(exp.amount_mmk)),
+        amount_thb: fromMinorUnits(toMinorUnits(exp.amount_thb)),
+        note: sanitizeText(exp.note, 500),
+        created_at: createdAt,
+        updated_at: parseSafeTimestamp(exp.updated_at, createdAt),
+      });
     }
 
-    const totalAttempted =
-      payload.data.incomes.length + payload.data.expenses.length + payload.data.advance_repayments.length;
+    const sanitizedRepayments: AdvanceRepaymentRecord[] = [];
+    for (const rep of payload.data.advance_repayments) {
+      if (
+        !rep ||
+        !isUuid(rep.id) ||
+        !isUuid(rep.expense_id) ||
+        !isValidRestoreAmount(rep.amount_mmk) ||
+        !isValidRestoreAmount(rep.amount_thb) ||
+        (toMinorUnits(rep.amount_mmk) <= 0 && toMinorUnits(rep.amount_thb) <= 0)
+      ) {
+        throw new DomainError('Backup contains invalid repayment record.', 400, 'INVALID_BACKUP_REPAYMENT');
+      }
+      const createdAt = parseSafeTimestamp(rep.created_at, nowIso);
+      sanitizedRepayments.push({
+        id: rep.id,
+        expense_id: rep.expense_id,
+        amount_mmk: fromMinorUnits(toMinorUnits(rep.amount_mmk)),
+        amount_thb: fromMinorUnits(toMinorUnits(rep.amount_thb)),
+        note: sanitizeText(rep.note, 500),
+        created_at: createdAt,
+        updated_at: parseSafeTimestamp(rep.updated_at, createdAt),
+      });
+    }
 
     if (this.supabase) {
       const { data, error } = await this.supabase.rpc('restore_ledger_backup', {
-        p_incomes: payload.data.incomes,
-        p_expenses: payload.data.expenses,
-        p_repayments: payload.data.advance_repayments,
+        p_incomes: sanitizedIncomes,
+        p_expenses: sanitizedExpenses,
+        p_repayments: sanitizedRepayments,
       });
       if (error) throw new DomainError(error.message, 400, 'RESTORE_FAILED');
       const incomesAdded = Number(data?.incomesAdded ?? 0);
@@ -1144,31 +1352,24 @@ class LedgerDatabaseService {
       const insIncome = this.sqlite!.prepare(
         'INSERT OR IGNORE INTO incomes (id, amount_mmk, amount_thb, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
       );
-      for (const inc of payload.data.incomes) {
-        const res = insIncome.run(
-          inc.id,
-          fromMinorUnits(toMinorUnits(inc.amount_mmk)),
-          fromMinorUnits(toMinorUnits(inc.amount_thb)),
-          String(inc.note ?? ''),
-          inc.created_at || new Date().toISOString(),
-          inc.updated_at || inc.created_at || new Date().toISOString()
-        );
+      for (const inc of sanitizedIncomes) {
+        const res = insIncome.run(inc.id, inc.amount_mmk, inc.amount_thb, inc.note, inc.created_at, inc.updated_at);
         incomesAdded += res.changes;
       }
 
       const insExpense = this.sqlite!.prepare(
         'INSERT OR IGNORE INTO expenses (id, category, description, amount_mmk, amount_thb, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       );
-      for (const exp of payload.data.expenses) {
+      for (const exp of sanitizedExpenses) {
         const res = insExpense.run(
           exp.id,
           exp.category,
-          String(exp.description).trim(),
-          fromMinorUnits(toMinorUnits(exp.amount_mmk)),
-          fromMinorUnits(toMinorUnits(exp.amount_thb)),
-          String(exp.note ?? ''),
-          exp.created_at || new Date().toISOString(),
-          exp.updated_at || exp.created_at || new Date().toISOString()
+          exp.description,
+          exp.amount_mmk,
+          exp.amount_thb,
+          exp.note,
+          exp.created_at,
+          exp.updated_at
         );
         expensesAdded += res.changes;
       }
@@ -1176,7 +1377,7 @@ class LedgerDatabaseService {
       const insRep = this.sqlite!.prepare(
         'INSERT OR IGNORE INTO advance_repayments (id, expense_id, amount_mmk, amount_thb, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
       );
-      for (const rep of payload.data.advance_repayments) {
+      for (const rep of sanitizedRepayments) {
         const existingRep = this.sqlite!.prepare('SELECT id FROM advance_repayments WHERE id = ?').get(rep.id);
         if (existingRep) continue;
 
@@ -1190,8 +1391,8 @@ class LedgerDatabaseService {
         const check = validateRepaymentLimits({
           expense: exp ?? null,
           existingRepayments: currentReps,
-          newAmountMmk: Number(rep.amount_mmk),
-          newAmountThb: Number(rep.amount_thb),
+          newAmountMmk: rep.amount_mmk,
+          newAmountThb: rep.amount_thb,
         });
         if (!check.allowed) {
           throw new DomainError('Backup repayment violates advance limit.', 400, 'INVALID_BACKUP_REPAYMENT');
@@ -1200,11 +1401,11 @@ class LedgerDatabaseService {
         const res = insRep.run(
           rep.id,
           rep.expense_id,
-          fromMinorUnits(toMinorUnits(rep.amount_mmk)),
-          fromMinorUnits(toMinorUnits(rep.amount_thb)),
-          String(rep.note ?? ''),
-          rep.created_at || new Date().toISOString(),
-          rep.updated_at || rep.created_at || new Date().toISOString()
+          rep.amount_mmk,
+          rep.amount_thb,
+          rep.note,
+          rep.created_at,
+          rep.updated_at
         );
         repaymentsAdded += res.changes;
       }

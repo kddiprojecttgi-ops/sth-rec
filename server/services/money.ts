@@ -120,6 +120,7 @@ export function validateRepaymentLimits(params: {
   };
 }
 
+const MAX_FORMATTER_CACHE_SIZE = 64;
 const yearMonthFormatterCache = new Map<string, Intl.DateTimeFormat>();
 const dateStringFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
@@ -131,6 +132,10 @@ function getYearMonthFormatter(timezone: string): Intl.DateTimeFormat {
       year: 'numeric',
       month: '2-digit',
     });
+    if (yearMonthFormatterCache.size >= MAX_FORMATTER_CACHE_SIZE) {
+      const oldest = yearMonthFormatterCache.keys().next().value;
+      if (oldest !== undefined) yearMonthFormatterCache.delete(oldest);
+    }
     yearMonthFormatterCache.set(timezone, formatter);
   }
   return formatter;
@@ -145,6 +150,10 @@ function getDateStringFormatter(timezone: string): Intl.DateTimeFormat {
       month: '2-digit',
       day: '2-digit',
     });
+    if (dateStringFormatterCache.size >= MAX_FORMATTER_CACHE_SIZE) {
+      const oldest = dateStringFormatterCache.keys().next().value;
+      if (oldest !== undefined) dateStringFormatterCache.delete(oldest);
+    }
     dateStringFormatterCache.set(timezone, formatter);
   }
   return formatter;

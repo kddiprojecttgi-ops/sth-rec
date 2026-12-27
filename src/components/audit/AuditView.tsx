@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Lock, Search } from 'lucide-react';
 import { api } from '../../services/api.ts';
 import type { AuditLogRecord, PaginatedResponse, UserPreferences } from '../../types/index.ts';
 import type { StringsSchema } from '../../strings/index.ts';
 import { formatDateTime } from '../../utils/format.ts';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue.ts';
 import { Pagination } from '../common/Pagination.tsx';
 
 interface AuditViewProps {
@@ -30,11 +31,15 @@ export function AuditView({ strings, prefs, onError }: AuditViewProps) {
   });
   const [loading, setLoading] = useState(true);
 
+  const debouncedSearch = useDebouncedValue(search, 250);
+  const reqSeqRef = useRef(0);
+
   const loadData = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
       const res = await api.listAuditLogs({
-        search,
+        search: debouncedSearch,
         tableName,
         action,
         startDate,
@@ -42,13 +47,19 @@ export function AuditView({ strings, prefs, onError }: AuditViewProps) {
         page,
         pageSize,
       });
-      setData(res);
+      if (seq === reqSeqRef.current) {
+        setData(res);
+      }
     } catch (err) {
-      onError(err instanceof Error ? err.message : strings.common.unexpectedError);
+      if (seq === reqSeqRef.current) {
+        onError(err instanceof Error ? err.message : strings.common.unexpectedError);
+      }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [search, tableName, action, startDate, endDate, page, pageSize, onError, strings.common.unexpectedError]);
+  }, [debouncedSearch, tableName, action, startDate, endDate, page, pageSize, onError, strings.common.unexpectedError]);
 
   useEffect(() => {
     void loadData();

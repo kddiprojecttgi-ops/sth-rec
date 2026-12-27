@@ -148,8 +148,8 @@ export const api = {
   createIncome: (body: { amount_mmk: number; amount_thb: number; note: string }) =>
     request<IncomeRecord>('/incomes', { method: 'POST', body: JSON.stringify(body) }),
   updateIncome: (id: string, body: { amount_mmk: number; amount_thb: number; note: string }) =>
-    request<IncomeRecord>(`/incomes/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteIncome: (id: string) => request<{ ok: boolean }>(`/incomes/${id}`, { method: 'DELETE' }),
+    request<IncomeRecord>(`/incomes/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteIncome: (id: string) => request<{ ok: boolean }>(`/incomes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Expenses
   listExpenses: (params: {
@@ -189,8 +189,8 @@ export const api = {
       amount_thb: number;
       note: string;
     }
-  ) => request<ExpenseRecord>(`/expenses/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteExpense: (id: string) => request<{ ok: boolean }>(`/expenses/${id}`, { method: 'DELETE' }),
+  ) => request<ExpenseRecord>(`/expenses/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteExpense: (id: string) => request<{ ok: boolean }>(`/expenses/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Advances & Repayments
   getAdvances: () => request<AdvanceSummaryItem[]>('/advances'),
@@ -217,8 +217,8 @@ export const api = {
   createRepayment: (body: { expense_id: string; amount_mmk: number; amount_thb: number; note: string }) =>
     request<AdvanceRepaymentRecord>('/repayments', { method: 'POST', body: JSON.stringify(body) }),
   updateRepayment: (id: string, body: { amount_mmk: number; amount_thb: number; note: string }) =>
-    request<AdvanceRepaymentRecord>(`/repayments/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
-  deleteRepayment: (id: string) => request<{ ok: boolean }>(`/repayments/${id}`, { method: 'DELETE' }),
+    request<AdvanceRepaymentRecord>(`/repayments/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteRepayment: (id: string) => request<{ ok: boolean }>(`/repayments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Reports
   getReports: (params: {

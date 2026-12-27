@@ -6,7 +6,7 @@ import {
   getYearMonthInTimezone,
   parseValidatedAmount,
 } from '../services/money.ts';
-import { isUuid, sanitizeText } from '../services/security.ts';
+import { isUuid, isValidIsoDate, isValidTimezone, sanitizeText } from '../services/security.ts';
 import { requireAuth } from '../middleware/auth.ts';
 import type {
   BackupPayload,
@@ -32,11 +32,20 @@ async function getSecurityFromRes(res: Response): Promise<AppSecurityRow> {
   return (res.locals.appSecurity as AppSecurityRow | undefined) ?? db.getAppSecurity();
 }
 
+function parseQueryDate(val: unknown): string | undefined {
+  return isValidIsoDate(val) ? val : undefined;
+}
+
+function parseQueryTimezone(val: unknown, fallback: string): string {
+  if (isValidTimezone(val)) return val;
+  return isValidTimezone(fallback) ? fallback : 'Asia/Yangon';
+}
+
 // Dashboard
 ledgerRouter.get('/dashboard', async (req, res, next) => {
   try {
     const security = await getSecurityFromRes(res);
-    const timezone = String(req.query.timezone || security.preferences.timezone || 'Asia/Yangon');
+    const timezone = parseQueryTimezone(req.query.timezone, security.preferences.timezone);
     const month =
       typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
         ? req.query.month
@@ -69,8 +78,8 @@ ledgerRouter.get('/incomes', async (req, res, next) => {
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
       sortDir: parseQuerySortDir(req.query.sortDir),
-      startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
-      endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
+      startDate: parseQueryDate(req.query.startDate),
+      endDate: parseQueryDate(req.query.endDate),
       currency: parseQueryCurrency(req.query.currency),
       page: Number(req.query.page) || 1,
       pageSize: Number(req.query.pageSize) || security.preferences.defaultPageSize,
@@ -89,11 +98,11 @@ ledgerRouter.get('/incomes/export', async (req, res, next) => {
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
       sortDir: parseQuerySortDir(req.query.sortDir),
-      startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
-      endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
+      startDate: parseQueryDate(req.query.startDate),
+      endDate: parseQueryDate(req.query.endDate),
       currency: parseQueryCurrency(req.query.currency),
       page: 1,
-      pageSize: 100000,
+      isExport: true,
       timezone: security.preferences.timezone,
     });
     res.json(result.items);
@@ -167,8 +176,8 @@ ledgerRouter.get('/expenses', async (req, res, next) => {
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
       sortDir: parseQuerySortDir(req.query.sortDir),
-      startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
-      endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
+      startDate: parseQueryDate(req.query.startDate),
+      endDate: parseQueryDate(req.query.endDate),
       currency: parseQueryCurrency(req.query.currency),
       category,
       page: Number(req.query.page) || 1,
@@ -192,12 +201,12 @@ ledgerRouter.get('/expenses/export', async (req, res, next) => {
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
       sortDir: parseQuerySortDir(req.query.sortDir),
-      startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
-      endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
+      startDate: parseQueryDate(req.query.startDate),
+      endDate: parseQueryDate(req.query.endDate),
       currency: parseQueryCurrency(req.query.currency),
       category,
       page: 1,
-      pageSize: 100000,
+      isExport: true,
       timezone: security.preferences.timezone,
     });
     res.json(result.items);
@@ -284,8 +293,8 @@ ledgerRouter.get('/repayments', async (req, res, next) => {
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
       sortDir: parseQuerySortDir(req.query.sortDir),
-      startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
-      endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
+      startDate: parseQueryDate(req.query.startDate),
+      endDate: parseQueryDate(req.query.endDate),
       currency: parseQueryCurrency(req.query.currency),
       page: Number(req.query.page) || 1,
       pageSize: Number(req.query.pageSize) || security.preferences.defaultPageSize,
@@ -304,11 +313,11 @@ ledgerRouter.get('/repayments/export', async (req, res, next) => {
       search: typeof req.query.search === 'string' ? req.query.search : '',
       sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'created_at',
       sortDir: parseQuerySortDir(req.query.sortDir),
-      startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
-      endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
+      startDate: parseQueryDate(req.query.startDate),
+      endDate: parseQueryDate(req.query.endDate),
       currency: parseQueryCurrency(req.query.currency),
       page: 1,
-      pageSize: 100000,
+      isExport: true,
       timezone: security.preferences.timezone,
     });
     res.json(result.items);
@@ -379,14 +388,14 @@ ledgerRouter.delete('/repayments/:id', async (req, res, next) => {
 ledgerRouter.get('/reports', async (req, res, next) => {
   try {
     const security = await getSecurityFromRes(res);
-    const timezone = String(req.query.timezone || security.preferences.timezone || 'Asia/Yangon');
+    const timezone = parseQueryTimezone(req.query.timezone, security.preferences.timezone);
     const mode = req.query.mode === 'range' ? 'range' : 'month';
     const month =
       typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month)
         ? req.query.month
         : getYearMonthInTimezone(new Date().toISOString(), timezone);
-    const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
-    const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
+    const startDate = parseQueryDate(req.query.startDate);
+    const endDate = parseQueryDate(req.query.endDate);
 
     const [incomes, expenses, repayments] = await Promise.all([
       db.getAllIncomes(),
@@ -423,8 +432,8 @@ ledgerRouter.get('/audit-logs', async (req, res, next) => {
       search: typeof req.query.search === 'string' ? req.query.search : '',
       tableName,
       action,
-      startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
-      endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
+      startDate: parseQueryDate(req.query.startDate),
+      endDate: parseQueryDate(req.query.endDate),
       page: Number(req.query.page) || 1,
       pageSize: Number(req.query.pageSize) || security.preferences.defaultPageSize,
       timezone: security.preferences.timezone,

@@ -99,7 +99,9 @@ export default function App() {
       setPinConfigured(status.pinConfigured);
       setPinLength(status.pinLength);
       setEnvPinActive(status.envPinActive);
-      setDbMode(status.dbMode);
+      if (status.dbMode) {
+        setDbMode(status.dbMode);
+      }
       if (status.language) {
         setPrefs((p) => ({ ...p, language: status.language! }));
       }
