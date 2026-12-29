@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpDown, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowUpDown, ArrowUpRight, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { api } from '../../services/api.ts';
 import type {
   CurrencyFilter,
@@ -240,7 +240,10 @@ export function ExpensesView({ strings, prefs, onSuccess, onError }: ExpensesVie
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-xl font-bold text-slate-900">{strings.expenses.title}</h2>
+        <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+          <ArrowUpRight className="h-5 w-5 shrink-0 text-slate-700" />
+          <span>{strings.expenses.title}</span>
+        </h2>
         <button
           type="button"
           onClick={() => void handleExport()}

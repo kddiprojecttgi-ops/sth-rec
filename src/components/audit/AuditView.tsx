@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Lock, Search } from 'lucide-react';
+import { History, Lock, Search } from 'lucide-react';
 import { api } from '../../services/api.ts';
 import type { AuditLogRecord, PaginatedResponse, UserPreferences } from '../../types/index.ts';
 import type { StringsSchema } from '../../strings/index.ts';
@@ -94,7 +94,10 @@ export function AuditView({ strings, prefs, onError }: AuditViewProps) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">{strings.audit.title}</h2>
+          <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+            <History className="h-5 w-5 shrink-0 text-slate-700" />
+            <span>{strings.audit.title}</span>
+          </h2>
           <p className="mt-1 text-xs text-slate-500">{strings.audit.subtitle}</p>
         </div>
         <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">

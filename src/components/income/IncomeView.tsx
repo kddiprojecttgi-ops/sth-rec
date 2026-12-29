@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpDown, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpDown, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { api } from '../../services/api.ts';
 import type {
   CurrencyFilter,
@@ -215,7 +215,10 @@ export function IncomeView({ strings, prefs, onSuccess, onError }: IncomeViewPro
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-xl font-bold text-slate-900">{strings.income.title}</h2>
+        <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+          <ArrowDownLeft className="h-5 w-5 shrink-0 text-slate-700" />
+          <span>{strings.income.title}</span>
+        </h2>
         <button
           type="button"
           onClick={() => void handleExport()}

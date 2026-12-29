@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Database, Download, KeyRound, ShieldCheck, Upload } from 'lucide-react';
+import { Database, Download, KeyRound, Settings, ShieldCheck, Upload } from 'lucide-react';
 import { api } from '../../services/api.ts';
 import type { BackupPayload, LanguageCode, UserPreferences } from '../../types/index.ts';
 import type { StringsSchema } from '../../strings/index.ts';
@@ -182,7 +182,10 @@ export function SettingsView({
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-slate-900">{strings.settings.title}</h2>
+        <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+          <Settings className="h-5 w-5 shrink-0 text-slate-700" />
+          <span>{strings.settings.title}</span>
+        </h2>
         <p className="mt-1 text-xs text-slate-500">{strings.settings.subtitle}</p>
       </div>
 

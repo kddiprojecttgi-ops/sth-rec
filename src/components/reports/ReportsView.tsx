@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Calendar, Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
+import { BarChart3, Calendar, Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -270,7 +270,10 @@ export function ReportsView({ strings, prefs, onSuccess, onError }: ReportsViewP
       {/* Top Controls */}
       <div className="flex flex-wrap items-start justify-between gap-4 no-print">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">{strings.reports.title}</h2>
+          <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+            <BarChart3 className="h-5 w-5 shrink-0 text-slate-700" />
+            <span>{strings.reports.title}</span>
+          </h2>
           <p className="mt-1 text-xs text-slate-500">{strings.reports.subtitle}</p>
         </div>
 

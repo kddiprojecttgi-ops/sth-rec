@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Calendar,
   HandCoins,
+  LayoutDashboard,
   RefreshCw,
   TrendingUp,
   Wallet,
@@ -79,7 +80,10 @@ export function DashboardView({ strings, prefs, onError }: DashboardViewProps) {
       {/* Header & Month Selector */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">{strings.dashboard.title}</h2>
+          <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+            <LayoutDashboard className="h-5 w-5 shrink-0 text-slate-700" />
+            <span>{strings.dashboard.title}</span>
+          </h2>
           <p className="mt-1 text-xs text-slate-500">{strings.common.currencyNote}</p>
         </div>
 

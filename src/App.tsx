@@ -67,6 +67,8 @@ export default function App() {
 
   const toastCounter = useRef(0);
   const lastActivityRef = useRef<number>(Date.now());
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
 
   const strings = getStrings(prefs.language);
 
@@ -202,6 +204,148 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileNavOpen]);
 
+  // Touch swipe gestures: left-to-right opens mobile nav drawer, right-to-left closes it
+  useEffect(() => {
+    if (!authenticated) return;
+
+    let startX = 0;
+    let startY = 0;
+    let latestDx = 0;
+    let tracking = false;
+    let dragging = false;
+    let isEdgeStart = false;
+    let axisLock: 'x' | 'y' | null = null;
+    let drawerWidth = 288;
+
+    const isBlockedTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      if (target.closest('input, textarea, select, [contenteditable="true"], .recharts-wrapper')) {
+        return true;
+      }
+      let el: Element | null = target;
+      while (el && el !== document.body) {
+        const style = window.getComputedStyle(el);
+        const overflowX = style.overflowX;
+        if (
+          (overflowX === 'auto' || overflowX === 'scroll') &&
+          el.scrollWidth > el.clientWidth + 2
+        ) {
+          return true;
+        }
+        el = el.parentElement;
+      }
+      return false;
+    };
+
+    const clearInlineStyles = () => {
+      if (drawerRef.current) {
+        drawerRef.current.style.transition = '';
+        drawerRef.current.style.transform = '';
+      }
+      if (backdropRef.current) {
+        backdropRef.current.style.transition = '';
+        backdropRef.current.style.opacity = '';
+      }
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || window.innerWidth >= 1024) {
+        tracking = false;
+        return;
+      }
+      const touch = e.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      latestDx = 0;
+      dragging = false;
+      axisLock = null;
+      isEdgeStart = startX <= 48;
+      drawerWidth = Math.min(288, window.innerWidth * 0.82);
+
+      if (mobileNavOpen) {
+        tracking = true;
+      } else {
+        tracking = isEdgeStart || !isBlockedTarget(e.target);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!tracking || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+
+      if (!axisLock) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        axisLock = Math.abs(dx) > Math.abs(dy) * 1.25 ? 'x' : 'y';
+        if (axisLock === 'y') {
+          tracking = false;
+          return;
+        }
+      }
+
+      if (!mobileNavOpen && dx <= 0) return;
+      if (mobileNavOpen && dx >= 0) return;
+
+      latestDx = dx;
+      const showLiveDrag = mobileNavOpen || isEdgeStart || dx > 20;
+      if (!showLiveDrag) return;
+
+      dragging = true;
+      const rawOffset = mobileNavOpen
+        ? Math.max(-drawerWidth, Math.min(0, dx))
+        : Math.max(-drawerWidth, Math.min(0, dx - drawerWidth));
+      const progress = Math.max(0, Math.min(1, 1 + rawOffset / drawerWidth));
+
+      if (drawerRef.current) {
+        drawerRef.current.style.transition = 'none';
+        drawerRef.current.style.transform = `translate3d(${rawOffset}px, 0, 0)`;
+      }
+      if (backdropRef.current) {
+        backdropRef.current.style.transition = 'none';
+        backdropRef.current.style.opacity = String(progress);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (!tracking) return;
+      const wasDragging = dragging;
+      const dx = latestDx;
+      tracking = false;
+      dragging = false;
+      axisLock = null;
+
+      clearInlineStyles();
+
+      if (!wasDragging) return;
+      if (!mobileNavOpen && dx >= 65) {
+        setMobileNavOpen(true);
+      } else if (mobileNavOpen && dx <= -65) {
+        setMobileNavOpen(false);
+      }
+    };
+
+    const onTouchCancel = () => {
+      tracking = false;
+      dragging = false;
+      axisLock = null;
+      clearInlineStyles();
+    };
+
+    document.addEventListener('touchstart', onTouchStart, { passive: true });
+    document.addEventListener('touchmove', onTouchMove, { passive: true });
+    document.addEventListener('touchend', onTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      clearInlineStyles();
+      document.removeEventListener('touchstart', onTouchStart);
+      document.removeEventListener('touchmove', onTouchMove);
+      document.removeEventListener('touchend', onTouchEnd);
+      document.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, [authenticated, mobileNavOpen]);
+
   const handleToggleLanguage = async (lang: LanguageCode) => {
     setPrefs((prev) => ({ ...prev, language: lang }));
     if (authenticated) {
@@ -253,6 +397,7 @@ export default function App() {
   ];
 
   const activeNav = navItems.find((n) => n.id === route) ?? navItems[0];
+  const ActiveIcon = activeNav.icon;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -330,7 +475,10 @@ export default function App() {
           >
             <Menu className="h-4 w-4" />
           </button>
-          <span className="truncate text-sm font-bold text-slate-900">{activeNav.label}</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <ActiveIcon className="h-4 w-4 shrink-0 text-slate-700" />
+            <span className="truncate text-sm font-bold text-slate-900">{activeNav.label}</span>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -361,12 +509,14 @@ export default function App() {
         }`}
       >
         <div
+          ref={backdropRef}
           onClick={() => setMobileNavOpen(false)}
           className={`fixed inset-0 bg-slate-900/40 transition-opacity duration-300 ease-out ${
             mobileNavOpen ? 'opacity-100' : 'opacity-0'
           }`}
         />
         <aside
+          ref={drawerRef}
           className={`relative z-10 flex w-72 max-w-[82vw] transform flex-col border-r border-slate-200 bg-slate-50 text-slate-900 shadow-2xl transition-transform duration-300 ease-out ${
             mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
@@ -437,7 +587,10 @@ export default function App() {
           <div className="flex items-center gap-2 text-sm text-slate-600 whitespace-nowrap shrink-0">
             <span className="font-medium text-slate-400">{strings.appName}</span>
             <span aria-hidden="true">/</span>
-            <span className="font-semibold text-slate-900">{activeNav.label}</span>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+              <ActiveIcon className="h-4 w-4 shrink-0 text-slate-700" />
+              <span>{activeNav.label}</span>
+            </span>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">

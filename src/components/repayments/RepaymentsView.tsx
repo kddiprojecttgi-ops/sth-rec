@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpDown, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowUpDown, Download, HandCoins, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { api } from '../../services/api.ts';
 import type {
   AdvanceRepaymentRecord,
@@ -238,7 +238,10 @@ export function RepaymentsView({ strings, prefs, onSuccess, onError }: Repayment
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">{strings.repayments.title}</h2>
+          <h2 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+            <HandCoins className="h-5 w-5 shrink-0 text-slate-700" />
+            <span>{strings.repayments.title}</span>
+          </h2>
           <p className="mt-1 text-xs text-slate-500">{strings.repayments.accountingNote}</p>
         </div>
         <button
